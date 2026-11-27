@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 嵌入演示</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f5f6f8;
+    color: #1f2329;
+  }
+  header {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 20px;
+    background: #fff;
+    border-bottom: 1px solid #e5e6eb;
+  }
+  header h1 { font-size: 16px; font-weight: 600; margin: 0; }
+  header .spacer { flex: 1; }
+  header a { color: #155eef; text-decoration: none; font-size: 13px; }
+  main { flex: 1 1 auto; min-height: 0; padding: 16px; }
+  .chat-frame {
+    width: 100%;
+    height: 100%;
+    border: 1px solid #e5e6eb;
+    border-radius: 12px;
+    background: #fff;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>我的应用 · 智能助手</h1>
+  <span class="spacer"></span>
+  <a href="http://172.21.74.60/agent/55hX8n70is2PPLSA" target="_blank" rel="noopener">新窗口打开</a>
+</header>
+<main>
+  <iframe
+    class="chat-frame"
+    src="http://172.21.74.60/agent/55hX8n70is2PPLSA"
+    frameborder="0"
+    allow="microphone; clipboard-write"
+    title="Dify Agent 对话窗口">
+  </iframe>
+</main>
+</body>
+</html>

@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 门户原型</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f6f8; color: #1f2329; display: flex; flex-direction: column; }
+  header { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: #fff; border-bottom: 1px solid #e5e6eb; }
+  header h1 { font-size: 16px; margin: 0; }
+  header .spacer { flex: 1; }
+  header .who { font-size: 13px; color: #646a73; }
+  button { cursor: pointer; border: 1px solid #d0d3d8; background: #fff; border-radius: 6px; padding: 6px 14px; font-size: 13px; }
+  button.primary { background: #155eef; border-color: #155eef; color: #fff; }
+  button.stop { background: #d54941; border-color: #d54941; color: #fff; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { border: none; background: transparent; color: #646a73; }
+  .tabs button.on { color: #155eef; font-weight: 600; border-bottom: 2px solid #155eef; border-radius: 0; }
+  main { flex: 1; min-height: 0; display: flex; }
+  aside { flex: 0 0 220px; background: #fff; border-right: 1px solid #e5e6eb; padding: 12px; overflow: auto; }
+  aside .agent { padding: 8px 10px; border-radius: 8px; font-size: 14px; cursor: pointer; margin-bottom: 4px; }
+  aside .agent.on { background: #e8f0fe; color: #155eef; font-weight: 600; }
+  aside .empty { color: #8f959e; font-size: 13px; }
+  section { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px; }
+  #chat-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #messages { flex: 1; overflow: auto; background: #fff; border: 1px solid #e5e6eb; border-radius: 10px; padding: 16px; }
+  .msg { margin-bottom: 14px; display: flex; }
+  .msg .bubble { max-width: 82%; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.6; }
+  .msg.user { justify-content: flex-end; }
+  .msg.user .bubble { background: #155eef; color: #fff; white-space: pre-wrap; word-break: break-word; }
+  .msg.ai .bubble { background: #f2f3f5; min-width: 40%; }
+  .msg.sys .bubble { background: #fff3f3; color: #d54941; white-space: pre-wrap; }
+
+  /* 思考过程面板 */
+  .thoughts { margin-bottom: 8px; border: 1px solid #e5e6eb; border-radius: 8px; background: #fff; font-size: 13px; }
+  .thoughts summary { cursor: pointer; padding: 6px 10px; color: #646a73; user-select: none; }
+  .thoughts ol { margin: 0; padding: 0 12px 8px 28px; }
+  .thoughts li { margin-bottom: 8px; }
+  .step-head { display: flex; align-items: center; gap: 6px; color: #1f2329; font-weight: 500; }
+  .step-head .tool { background: #e8f0fe; color: #155eef; border-radius: 4px; padding: 1px 6px; font-size: 12px; font-weight: 400; }
+  .spin { width: 12px; height: 12px; border: 2px solid #c9cdd4; border-top-color: #155eef; border-radius: 50%; animation: rot .8s linear infinite; flex: 0 0 auto; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .done-ico { color: #34a853; font-size: 12px; }
+  .step-thought { color: #646a73; white-space: pre-wrap; margin-top: 2px; }
+  .thoughts details pre, .thoughts details .obs { margin: 4px 0 0; padding: 6px 8px; background: #f7f8fa; border-radius: 6px; font-size: 12px; color: #646a73; white-space: pre-wrap; word-break: break-all; max-height: 160px; overflow: auto; }
+  .thoughts details summary { padding: 2px 0; color: #8f959e; font-size: 12px; }
+
+  /* Markdown 回答 */
+  .md { word-break: break-word; }
+  .md p { margin: 4px 0; }
+  .md h4, .md h5, .md h6 { margin: 8px 0 4px; font-size: 14px; }
+  .md pre { background: #1f2329; color: #e6e8eb; padding: 10px 12px; border-radius: 8px; overflow: auto; font-size: 12.5px; line-height: 1.55; margin: 6px 0; }
+  .md code { font-family: ui-monospace, Consolas, monospace; background: #e6e8eb; border-radius: 4px; padding: 0 4px; font-size: 12.5px; }
+  .md pre code { background: none; padding: 0; }
+  .md table { border-collapse: collapse; margin: 6px 0; font-size: 13px; }
+  .md th, .md td { border: 1px solid #d0d3d8; padding: 4px 10px; }
+  .md th { background: #f2f3f5; }
+  .md blockquote { margin: 6px 0; padding: 4px 10px; border-left: 3px solid #c9cdd4; color: #646a73; background: #f7f8fa; border-radius: 0 6px 6px 0; }
+  .md ul, .md ol { margin: 4px 0; padding-left: 22px; }
+  .md hr { border: none; border-top: 1px solid #e5e6eb; margin: 8px 0; }
+  .md a { color: #155eef; }
+  .meta { margin-top: 6px; font-size: 12px; color: #8f959e; }
+
+  #input-row { display: flex; gap: 8px; margin-top: 10px; }
+  #query { flex: 1; resize: none; height: 64px; padding: 10px; border: 1px solid #d0d3d8; border-radius: 8px; font: inherit; font-size: 14px; }
+  #send { align-self: stretch; min-width: 76px; }
+  #audit-view { flex: 1; min-height: 0; overflow: auto; background: #fff; border: 1px solid #e5e6eb; border-radius: 10px; padding: 12px; }
+  #audit-view table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #audit-view th, #audit-view td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #eff0f1; vertical-align: top; }
+  #audit-view th { color: #646a73; font-weight: 500; white-space: nowrap; }
+  td.q, td.a { max-width: 380px; white-space: pre-wrap; word-break: break-word; }
+  #login { margin: auto; background: #fff; padding: 28px; border-radius: 12px; border: 1px solid #e5e6eb; width: 320px; }
+  #login h2 { margin: 0 0 16px; font-size: 18px; }
+  #login label { display: block; font-size: 13px; color: #646a73; margin: 10px 0 4px; }
+  #login input { width: 100%; padding: 8px 10px; border: 1px solid #d0d3d8; border-radius: 6px; font-size: 14px; }
+  #login button { width: 100%; margin-top: 16px; }
+  #login .hint { margin-top: 14px; font-size: 12px; color: #8f959e; line-height: 1.7; }
+  #login .err { color: #d54941; font-size: 13px; margin-top: 8px; min-height: 18px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <h2>AI 门户登录</h2>
+  <label for="u">用户名</label><input id="u" autocomplete="username">
+  <label for="pw">密码</label><input id="pw" type="password" autocomplete="current-password">
+  <button class="primary" id="login-btn">登 录</button>
+  <div class="err" id="login-err"></div>
+  <div class="hint">演示账号：<br>admin / admin123（全部 Agent + 审计）<br>alice / alice123（仅 CRM 助手）<br>bob / bob123（无 Agent 权限）</div>
+</div>
+
+<header class="hidden" id="app-header">
+  <h1>AI 门户原型</h1>
+  <div class="tabs">
+    <button id="tab-chat" class="on">对话</button>
+    <button id="tab-audit">审计日志</button>
+  </div>
+  <span class="spacer"></span>
+  <span class="who" id="who"></span>
+  <button id="new-conv">新会话</button>
+  <button id="logout">退出</button>
+</header>
+
+<main class="hidden" id="app-main">
+  <aside id="agent-list"></aside>
+  <section>
+    <div id="chat-view">
+      <div id="messages"></div>
+      <div id="input-row">
+        <textarea id="query" placeholder="输入问题，Enter 发送，Shift+Enter 换行"></textarea>
+        <button class="primary" id="send">发送</button>
+      </div>
+    </div>
+    <div id="audit-view" class="hidden"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let me = null, agents = [], currentAgent = null, sending = false, abortCtrl = null;
+const conversations = {}; // agentId -> conversation_id
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* ---------- 轻量 Markdown 渲染（与 Dify 回答观感对齐） ---------- */
+function mdToHtml(src) {
+  const out = [];
+  const re = /```(\w*)[ \t]*\n([\s\S]*?)```/g;
+  let last = 0, m;
+  while ((m = re.exec(src))) {
+    out.push(blocks(src.slice(last, m.index)));
+    out.push(`<pre><code>${esc(m[2])}</code></pre>`);
+    last = m.index + m[0].length;
+  }
+  out.push(blocks(src.slice(last)));
+  return out.join('');
+
+  function inlineSpan(s) {
+    return esc(s)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  }
+  function splitRow(line) { return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()); }
+  function blocks(text) {
+    const lines = text.split('\n');
+    let html = '', i = 0, listType = null; const para = [];
+    const flushPara = () => { if (para.length) { html += '<p>' + para.map(inlineSpan).join('<br>') + '</p>'; para.length = 0; } };
+    const closeList = () => { if (listType) { html += `</${listType}>`; listType = null; } };
+    while (i < lines.length) {
+      const line = lines[i];
+      if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^[\s|:-]+$/.test(lines[i + 1]) && lines[i + 1].includes('-')) {
+        flushPara(); closeList();
+        const head = splitRow(line); i += 2; const rows = [];
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { rows.push(splitRow(lines[i])); i++; }
+        html += '<table><thead><tr>' + head.map((c) => `<th>${inlineSpan(c)}</th>`).join('') + '</tr></thead><tbody>'
+          + rows.map((r) => '<tr>' + r.map((c) => `<td>${inlineSpan(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+        continue;
+      }
+      const h = line.match(/^(#{1,6})\s+(.*)$/);
+      if (h) { flushPara(); closeList(); const l = Math.min(h[1].length + 2, 6); html += `<h${l}>${inlineSpan(h[2])}</h${l}>`; i++; continue; }
+      if (/^>\s?/.test(line)) {
+        flushPara(); closeList(); const q = [line.replace(/^>\s?/, '')]; i++;
+        while (i < lines.length && /^>\s?/.test(lines[i])) { q.push(lines[i].replace(/^>\s?/, '')); i++; }
+        html += '<blockquote>' + q.map(inlineSpan).join('<br>') + '</blockquote>'; continue;
+      }
+      if (/^(-{3,}|\*{3,})$/.test(line.trim())) { flushPara(); closeList(); html += '<hr>'; i++; continue; }
+      const ul = line.match(/^\s*[-*]\s+(.*)$/);
+      if (ul) { flushPara(); if (listType !== 'ul') { closeList(); html += '<ul>'; listType = 'ul'; } html += `<li>${inlineSpan(ul[1])}</li>`; i++; continue; }
+      const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (ol) { flushPara(); if (listType !== 'ol') { closeList(); html += '<ol>'; listType = 'ol'; } html += `<li>${inlineSpan(ol[1])}</li>`; i++; continue; }
+      if (line.trim() === '') { flushPara(); closeList(); i++; continue; }
+      closeList(); para.push(line); i++;
+    }
+    flushPara(); closeList();
+    return html;
+  }
+}
+
+/* ---------- 滚动跟随：仅当用户停在底部时才自动滚，避免抢滚动条 ---------- */
+const nearBottom = () => { const m = $('messages'); return m.scrollHeight - m.scrollTop - m.clientHeight < 80; };
+const stick = (force) => { const m = $('messages'); if (force || m.dataset.stick !== '0') m.scrollTop = m.scrollHeight; };
+$('messages')?.addEventListener('scroll', () => { $('messages').dataset.stick = nearBottom() ? '1' : '0'; });
+
+function addMsg(role, text) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + role;
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  bubble.textContent = text;
+  div.appendChild(bubble);
+  $('messages').appendChild(div);
+  stick(true);
+  return bubble;
+}
+
+/* ---------- 一轮 AI 回复：思考过程面板 + Markdown 回答 + 统计 ---------- */
+function newAiTurn() {
+  const wrap = document.createElement('div'); wrap.className = 'msg ai';
+  const bubble = document.createElement('div'); bubble.className = 'bubble';
+  const thoughts = document.createElement('details'); thoughts.className = 'thoughts hidden'; thoughts.open = true;
+  const tSum = document.createElement('summary'); tSum.textContent = '思考过程';
+  const steps = document.createElement('ol');
+  thoughts.append(tSum, steps);
+  const answer = document.createElement('div'); answer.className = 'md hidden';
+  const meta = document.createElement('div'); meta.className = 'meta hidden';
+  bubble.append(thoughts, answer, meta);
+  wrap.appendChild(bubble);
+  $('messages').appendChild(wrap);
+  stick(true);
+  return {
+    bubble, thoughts, tSum, steps, answer, meta,
+    stepMap: new Map(), answerText: '', startedAt: Date.now(), rendered: false,
+  };
+}
+
+function onThought(turn, d) {
+  turn.thoughts.classList.remove('hidden');
+  let st = turn.stepMap.get(d.id);
+  if (!st) {
+    const li = document.createElement('li');
+    const head = document.createElement('div'); head.className = 'step-head';
+    const spin = document.createElement('span'); spin.className = 'spin';
+    const no = document.createElement('span'); no.textContent = `步骤 ${d.position}`;
+    const tool = document.createElement('span'); tool.className = 'tool hidden';
+    head.append(spin, no, tool);
+    const thoughtEl = document.createElement('div'); thoughtEl.className = 'step-thought hidden';
+    const inputDet = document.createElement('details');
+    const inputSum = document.createElement('summary'); inputSum.textContent = '调用参数';
+    const inputPre = document.createElement('pre'); inputPre.className = 'hidden';
+    inputDet.append(inputSum, inputPre);
+    const obsDet = document.createElement('details');
+    const obsSum = document.createElement('summary'); obsSum.textContent = '执行结果';
+    const obsPre = document.createElement('pre'); obsPre.className = 'hidden';
+    obsDet.append(obsSum, obsPre);
+    li.append(head, thoughtEl, inputDet, obsDet);
+    turn.steps.appendChild(li);
+    st = { li, spin, tool, thoughtEl, inputPre, obsPre, done: false };
+    turn.stepMap.set(d.id, st);
+    turn.tSum.textContent = `思考过程（${turn.stepMap.size} 步）`;
+    stick();
+  }
+  if (d.tool) { st.tool.textContent = d.tool; st.tool.classList.remove('hidden'); }
+  if (d.thought) { st.thoughtEl.textContent = d.thought; st.thoughtEl.classList.remove('hidden'); }
+  if (d.tool_input) { st.inputPre.textContent = d.tool_input; st.inputPre.classList.remove('hidden'); }
+  if (d.observation) {
+    st.obsPre.textContent = d.observation; st.obsPre.classList.remove('hidden');
+    if (!st.done) { st.done = true; st.spin.outerHTML = '<span class="done-ico">✓</span>'; }
+  }
+  stick();
+}
+
+function finishTurn(turn, d, stopped) {
+  turn.stepMap.forEach((st) => { if (!st.done) st.spin.outerHTML = '<span class="done-ico">✓</span>'; st.done = true; });
+  if (d && d.conversation_id) conversations[currentAgent] = d.conversation_id;
+  const secs = ((Date.now() - turn.startedAt) / 1000).toFixed(1);
+  const tokens = d && d.metadata && d.metadata.usage ? d.metadata.usage.total_tokens : null;
+  turn.meta.textContent = (stopped ? '已停止 · ' : '') + `${secs}s` + (tokens ? ` · ${tokens} tokens` : '');
+  turn.meta.classList.remove('hidden');
+  stick();
+}
+
+/* ---------- 发送 / 停止 ---------- */
+function setSendState(isSending) {
+  sending = isSending;
+  const btn = $('send');
+  btn.textContent = isSending ? '停止' : '发送';
+  btn.className = isSending ? 'stop' : 'primary';
+}
+
+async function send() {
+  if (sending) { if (abortCtrl) abortCtrl.abort(); return; }   // 输出中点按钮 = 停止
+  if (!currentAgent) return;
+  const q = $('query').value.trim();
+  if (!q) return;
+  setSendState(true);
+  $('query').value = '';
+  $('messages').dataset.stick = '1';
+  addMsg('user', q);
+  const turn = newAiTurn();
+  abortCtrl = new AbortController();
+  let stopped = false;
+  try {
+    const resp = await fetch(`/api/agents/${currentAgent}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, conversation_id: conversations[currentAgent] || '' }),
+      signal: abortCtrl.signal,
+    });
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      turn.bubble.parentElement.className = 'msg sys';
+      turn.bubble.textContent = d.error || ('请求失败 ' + resp.status);
+      return;
+    }
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    const renderAnswer = () => {           // 限流渲染，避免每 token 重排
+      if (turn.rendered) return;
+      turn.rendered = true;
+      requestAnimationFrame(() => {
+        turn.rendered = false;
+        turn.answer.innerHTML = mdToHtml(turn.answerText) || '<span style="color:#8f959e">思考中…</span>';
+        turn.answer.classList.remove('hidden');
+        stick();
+      });
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.startsWith('data:')) continue;
+        let d; try { d = JSON.parse(line.slice(5).trim()); } catch { continue; }
+        if (d.event === 'agent_thought') onThought(turn, d);
+        else if (d.event === 'message') { turn.answerText += d.answer || ''; renderAnswer(); }
+        else if (d.event === 'message_end') { turn.answer.innerHTML = mdToHtml(turn.answerText); turn.answer.classList.remove('hidden'); finishTurn(turn, d, false); }
+        else if (d.event === 'error') {
+          turn.bubble.parentElement.className = 'msg sys';
+          turn.bubble.textContent = 'Dify 错误: ' + (d.message || JSON.stringify(d));
+        }
+      }
+    }
+    if (!turn.answerText && turn.bubble.parentElement.className === 'msg ai' && !turn.meta.textContent) {
+      turn.answer.textContent = '（空回复）';
+      turn.answer.classList.remove('hidden');
+    }
+    if (!turn.meta.textContent) finishTurn(turn, null, false);
+  } catch (e) {
+    if (e.name === 'AbortError') {
+      stopped = true;
+      if (turn.answerText) { turn.answer.innerHTML = mdToHtml(turn.answerText); turn.answer.classList.remove('hidden'); }
+      finishTurn(turn, null, true);
+    } else {
+      turn.bubble.parentElement.className = 'msg sys';
+      turn.bubble.textContent = '网络错误: ' + e.message;
+    }
+  } finally {
+    abortCtrl = null;
+    setSendState(false);
+  }
+}
+
+/* ---------- 登录 / 列表 / 审计 ---------- */
+async function login() {
+  $('login-err').textContent = '';
+  const r = await fetch('/api/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: $('u').value.trim(), password: $('pw').value }),
+  });
+  const d = await r.json();
+  if (!r.ok) { $('login-err').textContent = d.error || '登录失败'; return; }
+  me = d;
+  enterApp();
+}
+
+async function enterApp() {
+  $('login').classList.add('hidden');
+  $('app-header').classList.remove('hidden');
+  $('app-main').classList.remove('hidden');
+  $('who').textContent = `${me.name}（${me.role}）`;
+  $('tab-audit').style.display = me.role === 'admin' ? '' : 'none';
+  const r = await fetch('/api/agents');
+  agents = (await r.json()).agents;
+  renderAgents();
+}
+
+function renderAgents() {
+  const box = $('agent-list');
+  box.innerHTML = '';
+  if (!agents.length) { box.innerHTML = '<div class="empty">暂无可用 Agent<br>（联系管理员分配权限）</div>'; return; }
+  agents.forEach((a) => {
+    const div = document.createElement('div');
+    div.className = 'agent' + (currentAgent === a.id ? ' on' : '');
+    div.textContent = a.name;
+    div.onclick = () => { currentAgent = a.id; $('messages').innerHTML = ''; renderAgents(); };
+    box.appendChild(div);
+  });
+  if (!currentAgent) currentAgent = agents[0].id;
+}
+
+async function showAudit() {
+  const r = await fetch('/api/audit');
+  const { rows } = await r.json();
+  if (!rows.length) { $('audit-view').innerHTML = '<div class="empty">暂无记录</div>'; return; }
+  $('audit-view').innerHTML = '<table><thead><tr><th>时间</th><th>用户</th><th>Agent</th><th>提问</th><th>回答</th><th>tokens</th><th>耗时</th><th>状态</th></tr></thead><tbody>'
+    + rows.map((r) => `<tr><td>${esc(r.ts.replace('T', ' ').slice(0, 19))}</td><td>${esc(r.userName)}</td><td>${esc(r.agentName)}</td><td class="q">${esc(r.query)}</td><td class="a">${esc(r.answer.slice(0, 400))}${r.answer.length > 400 ? '…' : ''}</td><td>${r.totalTokens ?? '-'}</td><td>${r.latencyMs}ms</td><td>${r.aborted ? '中途停止' : '完成'}</td></tr>`).join('')
+    + '</tbody></table>';
+}
+
+$('login-btn').onclick = login;
+$('pw').onkeydown = (e) => { if (e.key === 'Enter') login(); };
+$('send').onclick = send;
+$('query').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+$('new-conv').onclick = () => { if (currentAgent) delete conversations[currentAgent]; $('messages').innerHTML = ''; };
+$('logout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); };
+$('tab-chat').onclick = () => { $('tab-chat').classList.add('on'); $('tab-audit').classList.remove('on'); $('chat-view').classList.remove('hidden'); $('audit-view').classList.add('hidden'); };
+$('tab-audit').onclick = () => { $('tab-audit').classList.add('on'); $('tab-chat').classList.remove('on'); $('chat-view').classList.add('hidden'); $('audit-view').classList.remove('hidden'); showAudit(); };
+
+(async () => {
+  const r = await fetch('/api/me');
+  if (r.ok) { me = await r.json(); enterApp(); }
+})();
+</script>
+</body>
+</html>
