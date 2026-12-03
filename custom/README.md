@@ -1,0 +1,160 @@
+# Custom 门户（二开区）
+
+这里的代码是建立在 Dify 之上的**门户产品层**：Dify 只当引擎，本目录提供服务端代理、用户/权限、
+审计与自定义 UI。**不修改 Dify 任何源码**，全部为新增文件，同步官方升级时不会产生冲突。
+
+> 原型的静态版本在 [`../demo/portal`](../demo/portal/README.md)，本目录是它的产品化实现：
+> Vue 3 前端 + FastAPI 后端。
+
+## 架构
+
+```
+浏览器 ──cookie 会话──> custom/backend (FastAPI)
+                        ├─ POST /api/login /logout
+                        ├─ GET  /api/me
+                        ├─ GET  /api/agents             按 permissions 过滤
+                        ├─ POST /api/agents/:id/chat    鉴权 → 代理 → SSE 透传 → 审计落库
+                        ├─ GET  /api/audit              admin 看全部，普通用户看自己
+                        └─ data/audit.db                SQLite 审计
+                               │ Bearer <app-key>，仅服务端持有
+                               ▼
+                        Dify /v1/chat-messages (streaming)
+```
+
+关键设计：
+
+- **API Key 只存在于服务端**，浏览器永远拿不到，权限是硬性的；
+- 调 Dify 时 `user` 传门户用户名 → Dify 自带日志也能对上人；`inputs.portal_user` 传姓名，
+  可在 Dify 提示词/工具中引用；
+- SSE 逐事件透传，前端流式渲染；客户端点"停止"或断连会中断上游生成（`ChatProxy` 上下文关闭），
+  审计记录 `aborted=true`；
+- 审计字段：时间、用户、Agent、提问、回答全文、conversation_id、message_id、total_tokens、耗时、是否中止。
+
+## 目录结构
+
+```
+custom/
+├── backend/
+│   ├── app/
+│   │   ├── main.py       # FastAPI 路由、鉴权依赖、SSE 端点、静态托管
+│   │   ├── config.py     # config.json + 环境变量
+│   │   ├── dify.py       # Dify streaming 代理（SSE 透传 + 采集审计信息）
+│   │   ├── audit.py      # SQLite 审计存储
+│   │   ├── security.py   # pbkdf2 密码哈希、HMAC 签名会话、登录限流
+│   │   └── cli.py        # python -m app.cli hash-password
+│   ├── config.example.json
+│   └── requirements.txt
+└── frontend/
+    ├── src/
+    │   ├── App.vue       # 登录态、布局、标签页
+    │   ├── views/        # LoginView / ChatView / AuditView
+    │   ├── components/   # MarkdownBlock / ThoughtPanel
+    │   ├── stores/chat.ts# 按 Agent 维度保存会话与消息
+    │   └── api.ts        # REST + SSE 客户端
+    └── package.json
+```
+
+## 快速开始
+
+### 1. 后端
+
+```bash
+cd custom/backend
+python -m venv .venv
+# Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+
+cp config.example.json config.json
+# 编辑 config.json：填入 Dify 地址、Agent 的 API Key、用户与权限
+python -m app                      # 默认 http://127.0.0.1:8787
+```
+
+### 2. 前端
+
+开发模式（Vite 5173，`/api` 自动代理到 8787）：
+
+```bash
+cd custom/frontend
+pnpm install
+pnpm dev
+```
+
+生产模式（构建后由后端直接托管，单端口部署）：
+
+```bash
+cd custom/frontend
+pnpm build                         # 产物在 custom/frontend/dist
+# 后端检测到 dist 后，访问 http://127.0.0.1:8787 即为完整门户
+```
+
+## 配置（config.json）
+
+```json
+{
+  "dify": { "base_url": "http://<dify-host>/v1", "read_timeout_seconds": 300 },
+  "users": [
+    { "username": "admin", "password": "pbkdf2_sha256$...", "name": "管理员", "role": "admin" }
+  ],
+  "agents": [
+    { "id": "crm-agent", "name": "CRM 知识库助手", "api_key": "app-xxx", "description": "…" }
+  ],
+  "permissions": { "admin": "*", "alice": ["crm-agent"], "bob": [] }
+}
+```
+
+- `permissions` 的值是 agent id 列表，`"*"` 表示全部；
+- `users[].password` 用哈希（`python -m app.cli hash-password` 生成），也支持 `plain:明文`
+  **仅限本地演示**；
+- 加 Agent 只需在 `agents` 里加一行并分配权限，重启生效。
+
+环境变量覆盖（适合容器/多环境部署）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `CUSTOM_CONFIG_PATH` | 配置文件路径 |
+| `CUSTOM_DIFY_BASE_URL` | 覆盖 Dify API 地址 |
+| `CUSTOM_SESSION_SECRET` | 会话签名密钥；不设则生成 `backend/.session_secret` |
+| `CUSTOM_SESSION_TTL` | 会话有效期（秒），默认 43200（12 小时） |
+| `CUSTOM_AUDIT_DB` | 审计 SQLite 路径 |
+| `CUSTOM_STATIC_DIR` | 前端 dist 目录 |
+| `CUSTOM_HOST` / `CUSTOM_PORT` | 监听地址/端口 |
+| `CUSTOM_COOKIE_SECURE` | HTTPS 部署时设为 `1` |
+| `CUSTOM_CORS_ORIGINS` | 逗号分隔，仅前后端分离部署时需要 |
+
+演示账号（与原型一致，生产请替换）：
+
+| 账号 | 密码 | 权限 |
+| --- | --- | --- |
+| admin | admin123 | 全部 Agent + 审计 |
+| alice | alice123 | 仅 crm-agent，审计只看自己 |
+| bob | bob123 | 无 Agent（验证越权拦截） |
+
+## 安全说明
+
+- `config.json`、`.session_secret`、`data/` 已被 `custom/.gitignore` 忽略，不会入库；
+- 原型时期暴露过的 API Key 建议在 Dify 里**轮换**；
+- 登录已做简单限流（10 次/分钟/IP）；生产建议换真实用户体系/SSO 并加 CSRF/审计脱敏；
+- 生产化待办：HTTPS（配 `CUSTOM_COOKIE_SECURE=1`）、会话改 Redis（多实例）、
+  按用户/Agent 的 token 日限额（审计表可直接聚合）、审计导出与保留策略。
+
+## 与 Dify 升级的关系
+
+本目录是**纯新增**内容，不修改 `api/`、`web/` 等官方目录，因此：
+
+```bash
+git fetch upstream
+git checkout main && git merge --ff-only upstream/main
+git checkout custom && git merge main
+```
+
+每次都只是快进/合并没有本地改动的文件，不会出现冲突。如果以后确实需要改官方文件，
+请集中到极少数文件并记录在本节下方，便于升级时只 review 这几处。
+
+## 已验证
+
+- 登录/登出/会话 cookie、错误密码 401、登录限流；
+- alice 只看到 crm-agent，bob 为空（接口 403 + UI 禁用输入）；
+- 正常流式对话：`agent_thought` / `message` / `message_end` 透传，前端思考过程面板、
+  Markdown（含表格）渲染、耗时与 token 统计；
+- 中途停止：前端显示"已停止"，后端审计 `aborted=true`，上游连接中断；
+- 审计页：admin 看全部、普通用户只看自己、按用户筛选、分页。

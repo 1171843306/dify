@@ -1,5 +1,8 @@
 # Dify 门户原型（portal prototype）
 
+> 产品化实现（Vue 3 + FastAPI + SQLite 审计）见 [`../../custom`](../../custom/README.md)；
+> 本目录保留为零依赖的运行原型，用于快速验证思路。
+
 最小可跑的"AI 门户"原型：用户登录 → 按权限看到被分配的 Agent → 对话经后端代理转发到 Dify →
 问答全文落审计日志。验证"Dify 当引擎、门户当产品层"的架构，不二开 Dify。
 

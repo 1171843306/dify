@@ -1,0 +1,40 @@
+{
+  "dify": {
+    "base_url": "http://172.21.74.60/v1",
+    "connect_timeout_seconds": 10,
+    "read_timeout_seconds": 300
+  },
+  "users": [
+    {
+      "username": "admin",
+      "password": "pbkdf2_sha256$260000$43f0b042c79721af1b04bc3240bc2a21$1b47838333b5636f4f5243204fdede738f7e54ce3e9bcd76d059d5e6ef072527",
+      "name": "管理员",
+      "role": "admin"
+    },
+    {
+      "username": "alice",
+      "password": "pbkdf2_sha256$260000$0354d58b583b761fb3f4832a349fa7aa$fda1bd088f1b8943ea1de63f51eb3d7af5db6788fa3123c6aa28d347889d6981",
+      "name": "Alice",
+      "role": "user"
+    },
+    {
+      "username": "bob",
+      "password": "pbkdf2_sha256$260000$cf622c07c589247a2bd21b84f005677f$1e3c19b7aca469cbdc2671b9b9d0827b813429a8ea028078c681c6ddd803a941",
+      "name": "Bob",
+      "role": "user"
+    }
+  ],
+  "agents": [
+    {
+      "id": "crm-agent",
+      "name": "CRM 知识库助手",
+      "description": "企业 CRM 知识库问答",
+      "api_key": "app-REPLACE_ME"
+    }
+  ],
+  "permissions": {
+    "admin": "*",
+    "alice": ["crm-agent"],
+    "bob": []
+  }
+}

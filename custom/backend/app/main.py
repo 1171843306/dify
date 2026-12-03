@@ -1,0 +1,261 @@
+"""Dify 门户后端（FastAPI）。
+
+浏览器 ──cookie 会话──> 本服务 ──Bearer <app-key>，仅服务端持有──> Dify /v1/chat-messages
+
+接口：
+- POST /api/login /logout
+- GET  /api/me
+- GET  /api/agents                      按 permissions 过滤
+- POST /api/agents/{id}/chat            鉴权 -> 代理 streaming -> SSE 透传 -> 审计落库
+- GET  /api/audit                       admin 看全部，普通用户看自己
+- GET  /api/health
+生产构建的前端（custom/frontend/dist）由本服务直接托管。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .audit import AuditEntry, AuditStore
+from .config import UserConfig, settings
+from .dify import ChatProxy, sse_event
+from .security import LoginRateLimiter, issue_session, verify_password, verify_session
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("portal")
+
+COOKIE_NAME = "portal_session"
+
+app = FastAPI(title="Dify Custom Portal", version="0.1.0")
+
+audit_store = AuditStore(settings.audit_db_path)
+login_limiter = LoginRateLimiter()
+
+if settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+    return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse({"error": "请求参数不合法", "detail": exc.errors()}, status_code=422)
+
+
+# ---------------- 鉴权 ----------------
+
+
+def current_user(request: Request) -> UserConfig:
+    token = request.cookies.get(COOKIE_NAME)
+    username = verify_session(token, settings.session_secret) if token else None
+    user = settings.config.user_map.get(username) if username else None
+    if user is None:
+        raise HTTPException(status_code=401, detail="未登录或登录已过期")
+    return user
+
+
+def require_admin(user: UserConfig = Depends(current_user)) -> UserConfig:
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return user
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+
+
+@app.post("/api/login")
+async def login(body: LoginRequest, request: Request, response: Response) -> dict:
+    client_ip = request.client.host if request.client else "unknown"
+    if not login_limiter.allow(client_ip):
+        raise HTTPException(status_code=429, detail="登录尝试过于频繁，请稍后再试")
+
+    user = settings.config.user_map.get(body.username)
+    if user is None or not verify_password(body.password, user.password):
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+
+    token = issue_session(user.username, settings.session_secret, settings.session_ttl_seconds)
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        max_age=settings.session_ttl_seconds,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        path="/",
+    )
+    return {"username": user.username, "name": user.name, "role": user.role}
+
+
+@app.post("/api/logout")
+async def logout(response: Response) -> dict:
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/me")
+async def me(user: UserConfig = Depends(current_user)) -> dict:
+    return {"username": user.username, "name": user.name, "role": user.role}
+
+
+@app.get("/api/agents")
+async def list_agents(user: UserConfig = Depends(current_user)) -> dict:
+    agents = settings.config.allowed_agents(user.username)
+    return {
+        "agents": [
+            {"id": agent.id, "name": agent.name, "description": agent.description}
+            for agent in agents
+        ]
+    }
+
+
+# ---------------- 对话代理 ----------------
+
+
+class ChatRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=8000)
+    conversation_id: str = Field(default="", max_length=128)
+
+
+@app.post("/api/agents/{agent_id}/chat")
+async def chat(
+    agent_id: str,
+    body: ChatRequest,
+    user: UserConfig = Depends(current_user),
+) -> StreamingResponse:
+    agent = next(
+        (a for a in settings.config.allowed_agents(user.username) if a.id == agent_id),
+        None,
+    )
+    if agent is None:
+        raise HTTPException(status_code=403, detail="无权访问该 Agent")
+    if not body.query.strip():
+        raise HTTPException(status_code=400, detail="query 不能为空")
+
+    proxy = ChatProxy(
+        base_url=agent.base_url or settings.config.dify.base_url,
+        api_key=agent.api_key,
+        query=body.query,
+        conversation_id=body.conversation_id,
+        username=user.username,
+        portal_user_name=user.name,
+        connect_timeout=settings.config.dify.connect_timeout_seconds,
+        read_timeout=settings.config.dify.read_timeout_seconds,
+    )
+    started_at = time.monotonic()
+
+    async def event_stream():
+        aborted = False
+        try:
+            async for chunk in proxy.run():
+                yield chunk
+        except asyncio.CancelledError:
+            # 客户端点"停止"或关闭页面：上游连接随生成器关闭而中断
+            aborted = True
+            raise
+        except GeneratorExit:
+            aborted = True
+            raise
+        finally:
+            latency_ms = int((time.monotonic() - started_at) * 1000)
+            audit_store.add(
+                AuditEntry(
+                    ts=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    username=user.username,
+                    user_name=user.name,
+                    agent_id=agent.id,
+                    agent_name=agent.name,
+                    query=body.query,
+                    answer=proxy.answer,
+                    conversation_id=proxy.conversation_id or "",
+                    message_id=proxy.message_id,
+                    total_tokens=proxy.total_tokens,
+                    latency_ms=latency_ms,
+                    aborted=aborted or not proxy.completed,
+                )
+            )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# ---------------- 审计 ----------------
+
+
+@app.get("/api/audit")
+async def list_audit(
+    limit: int = 50,
+    offset: int = 0,
+    username: str | None = None,
+    user: UserConfig = Depends(current_user),
+) -> dict:
+    limit = max(1, min(limit, 200))
+    offset = max(0, offset)
+    # 普通用户只能看自己的记录
+    effective_username = username if user.role == "admin" else user.username
+    rows, total = audit_store.list(limit=limit, offset=offset, username=effective_username)
+    return {"rows": rows, "total": total}
+
+
+@app.get("/api/health")
+async def health() -> dict:
+    return {
+        "ok": True,
+        "dify_base_url": settings.config.dify.base_url,
+        "agents": len(settings.config.agents),
+    }
+
+
+# ---------------- 前端静态资源 ----------------
+
+
+@app.get("/{full_path:path}")
+async def serve_spa(full_path: str) -> FileResponse:
+    if full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="not found")
+
+    static_dir = settings.static_dir.resolve()
+    if full_path:
+        candidate = (static_dir / full_path).resolve()
+        try:
+            candidate.relative_to(static_dir)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="not found")
+        if candidate.is_file():
+            return FileResponse(candidate)
+
+    index = static_dir / "index.html"
+    if index.is_file():
+        return FileResponse(index)
+    raise HTTPException(
+        status_code=404,
+        detail=f"前端尚未构建：请在 {static_dir.parent} 下执行 pnpm build",
+    )
