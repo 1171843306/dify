@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import type { ThoughtStep } from '../types'
 
-defineProps<{ steps: ThoughtStep[] }>()
+withDefaults(
+  defineProps<{ steps: ThoughtStep[]; streaming?: boolean }>(),
+  { streaming: false },
+)
 </script>
 
 <template>
-  <details class="thoughts" open>
+  <details class="thoughts" :open="streaming">
     <summary>思考过程（{{ steps.length }} 步）</summary>
     <ol>
       <li v-for="step in steps" :key="step.id">

@@ -250,7 +250,7 @@ watch(
       >
         <div class="bubble">
           <template v-if="message.role === 'ai'">
-            <ThoughtPanel v-if="message.steps.length" :steps="message.steps" />
+            <ThoughtPanel v-if="message.steps.length" :steps="message.steps" :streaming="message.streaming" />
             <MarkdownBlock v-if="message.text" :text="message.text" />
             <div v-else-if="message.streaming" class="thinking">思考中…</div>
             <div v-if="message.meta" class="meta">
