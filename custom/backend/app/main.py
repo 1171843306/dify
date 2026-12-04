@@ -21,7 +21,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,7 +33,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .audit import AuditEntry, AuditStore
 from .config import AgentConfig, settings
-from .dify import ChatProxy, sse_event
+from .dify import ChatProxy, friendly_network_error, sse_event
 from .security import LoginRateLimiter, issue_session, verify_password, verify_session
 from .users import PortalUser, UserStore
 
@@ -490,6 +492,62 @@ async def health() -> dict:
         "dify_base_url": settings.config.dify.base_url,
         "agents": len(settings.config.agents),
     }
+
+
+# ---------------- Dify 文件下载代理 ----------------
+# Dify 生成的文件链接是相对路径 /files/tools/...?timestamp&sign，
+# 浏览器会按门户域名解析；这里转发到 Dify 主机，签名参数原样透传。
+
+
+@app.get("/files/{file_path:path}")
+async def proxy_dify_file(file_path: str, request: Request) -> Response:
+    segments = file_path.split("/")
+    if ".." in segments or not file_path:
+        raise HTTPException(status_code=404, detail="not found")
+
+    parts = urlsplit(settings.config.dify.base_url)
+    target = f"{parts.scheme}://{parts.netloc}/files/{file_path}"
+    if request.url.query:
+        target = f"{target}?{request.url.query}"
+
+    headers = {}
+    if request.headers.get("range"):
+        headers["Range"] = request.headers["range"]
+
+    timeout = httpx.Timeout(
+        connect=settings.config.dify.connect_timeout_seconds,
+        read=60.0,
+        write=10.0,
+        pool=10.0,
+    )
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            upstream = await client.get(target, headers=headers, follow_redirects=True)
+    except httpx.HTTPError as exc:
+        logger.warning("Dify 文件下载异常: %s", exc)
+        raise HTTPException(status_code=502, detail=friendly_network_error(exc))
+
+    if upstream.status_code >= 400:
+        logger.warning(
+            "Dify 文件下载失败 status=%s url=%s", upstream.status_code, target
+        )
+        raise HTTPException(
+            status_code=404 if upstream.status_code in (401, 403) else upstream.status_code,
+            detail="文件不存在或下载链接已过期",
+        )
+
+    passthrough = {}
+    for name in ("content-disposition", "content-range", "accept-ranges"):
+        value = upstream.headers.get(name)
+        if value:
+            passthrough[name.title()] = value
+
+    return Response(
+        content=upstream.content,
+        status_code=upstream.status_code,
+        media_type=upstream.headers.get("content-type", "application/octet-stream"),
+        headers=passthrough,
+    )
 
 
 # ---------------- 前端静态资源 ----------------

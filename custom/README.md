@@ -18,6 +18,7 @@
                         ├─ GET  /api/audit/conversations 会话维度审计列表（admin 看全部）
                         ├─ GET  /api/audit/conversations/:key 会话详情（全部问答）
                         ├─ GET/POST/PUT/DELETE /api/admin/users  用户与权限管理（admin）
+                        ├─ GET  /files/*               Dify 生成文件的下载代理（签名透传）
                         ├─ data/audit.db                SQLite 审计
                         └─ data/portal.db               SQLite 用户与权限
                                │ Bearer <app-key>，仅服务端持有
@@ -198,4 +199,6 @@ git checkout custom && git merge main
 - 用户管理：页面搜索/新建/编辑/删除用户，角色与 Agent 权限即时生效；新用户只看到被分配的 Agent，
   删除用户后其会话立即失效（401），未授权访问管理接口返回 403；
 - 禁用/启用：禁用后登录返回 403「账号已被禁用」，已登录会话立即 401；启用后恢复正常登录；
-- 保护规则：重复用户名、短密码、未知 Agent、删除/禁用自己、修改自己角色均被拒绝。
+- 保护规则：重复用户名、短密码、未知 Agent、删除/禁用自己、修改自己角色均被拒绝；
+- 文件下载：AI 生成文档返回的 `/files/tools/...?sign=...` 相对链接由门户代理转发到 Dify，
+  回答里的链接自动转成可点击的下载按钮（新标签打开）；签名过期时提示"文件不存在或下载链接已过期"。

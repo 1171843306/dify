@@ -427,6 +427,19 @@ button.stop {
   color: var(--brand);
 }
 
+.md a.file-link {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: #f7f8fa;
+  text-decoration: none;
+}
+
+.md a.file-link:hover {
+  border-color: var(--brand);
+}
+
 .meta {
   margin-top: 6px;
   font-size: 12px;
