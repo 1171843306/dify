@@ -28,7 +28,10 @@
   可在 Dify 提示词/工具中引用；
 - SSE 逐事件透传，前端流式渲染；客户端点"停止"或断连会中断上游生成（`ChatProxy` 上下文关闭），
   审计记录 `aborted=true`；
-- 审计字段：时间、用户、Agent、提问、回答全文、conversation_id、message_id、total_tokens、耗时、是否中止。
+- 审计字段：时间、用户、Agent、提问、回答全文、conversation_id、message_id、total_tokens、耗时、是否中止；
+- **会话恢复**：当前 conversation_id 按「用户 + Agent」存在浏览器 localStorage，刷新后
+  `GET /api/agents/:id/history?conversation_id=...` 从审计表按原顺序恢复当前会话的问答；
+  点"新会话"清除该会话后刷新为空。数据按用户隔离，接口强制校验归属。
 
 ## 目录结构
 
@@ -159,4 +162,6 @@ git checkout custom && git merge main
 - 兼容 **Agent 型应用**：`agent_message` 分片实时显示，最终 `message` 全量答案自动去重；
   已在真实 Dify UAT（Agent 应用）验证，含思考步骤收尾与 token 统计；
 - 中途停止：前端显示"已停止"，后端审计 `aborted=true`，上游连接中断；
-- 审计页：admin 看全部、普通用户只看自己、按用户筛选、分页。
+- 审计页：admin 看全部、普通用户只看自己、按用户筛选、分页；
+- 刷新恢复：对话按原顺序恢复（含耗时/tokens/停止标记），点"新会话"后刷新为空；
+- 审计回答点击展开，完整回答按 Markdown 渲染（表格/代码块），超长内容滚动查看。

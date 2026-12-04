@@ -35,6 +35,15 @@ export interface ChatMessage {
   streaming: boolean
 }
 
+export interface HistoryTurn {
+  ts: string
+  query: string
+  answer: string
+  total_tokens: number | null
+  latency_ms: number
+  aborted: boolean
+}
+
 export interface AuditRow {
   id: number
   ts: string

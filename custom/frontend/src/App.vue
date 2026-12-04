@@ -122,6 +122,7 @@ onMounted(restore)
         <ChatView
           v-if="view === 'chat'"
           :agent="currentAgent"
+          :username="me.username"
           @unauthorized="resetToLogin"
         />
         <AuditView v-else :me="me" @unauthorized="resetToLogin" />

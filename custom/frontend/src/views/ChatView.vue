@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { ApiError, streamChat, type DifyEvent } from '../api'
-import { ensureThread, nextMessageKey, resetThread } from '../stores/chat'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { api, ApiError, streamChat, type DifyEvent } from '../api'
+import {
+  ensureThread,
+  loadConversationId,
+  nextMessageKey,
+  resetThread,
+  saveConversationId,
+} from '../stores/chat'
 import type { Agent, ChatMessage, ThoughtStep } from '../types'
 import MarkdownBlock from '../components/MarkdownBlock.vue'
 import ThoughtPanel from '../components/ThoughtPanel.vue'
 
-const props = defineProps<{ agent: Agent | null }>()
+const props = defineProps<{ agent: Agent | null; username: string }>()
 const emit = defineEmits<{ unauthorized: [] }>()
 
 const input = ref('')
 const sending = ref(false)
 const messagesEl = ref<HTMLElement | null>(null)
 let abortCtrl: AbortController | null = null
+let restoring = false
 let stick = true
 
 const thread = computed(() => (props.agent ? ensureThread(props.agent.id) : null))
@@ -54,7 +61,52 @@ function stop() {
 
 function newConversation() {
   if (!props.agent) return
+  saveConversationId(props.username, props.agent.id, '')
   resetThread(props.agent.id)
+}
+
+/** 刷新页面后按之前的顺序恢复当前会话的问答记录。 */
+async function restoreHistory() {
+  const agent = props.agent
+  const current = thread.value
+  if (!agent || !current || current.messages.length || restoring) return
+  const conversationId = loadConversationId(props.username, agent.id)
+  if (!conversationId) return
+
+  restoring = true
+  try {
+    const { turns } = await api.history(agent.id, conversationId)
+    // 异步返回后确认仍是同一 Agent 且用户还没开始新的对话
+    if (props.agent?.id !== agent.id || current.messages.length) return
+    current.conversationId = conversationId
+    for (const turn of turns) {
+      current.messages.push({
+        key: nextMessageKey(),
+        role: 'user',
+        text: turn.query,
+        steps: [],
+        meta: null,
+        streaming: false,
+      })
+      current.messages.push({
+        key: nextMessageKey(),
+        role: 'ai',
+        text: turn.answer || '（本轮未产生回答）',
+        steps: [],
+        meta: {
+          seconds: turn.latency_ms / 1000,
+          tokens: turn.total_tokens,
+          stopped: turn.aborted,
+        },
+        streaming: false,
+      })
+    }
+    await scrollToBottom(true)
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 401) emit('unauthorized')
+  } finally {
+    restoring = false
+  }
 }
 
 async function send() {
@@ -131,6 +183,9 @@ async function send() {
   const finalize = () => {
     reply.text = answer
     reply.streaming = false
+    if (current.conversationId) {
+      saveConversationId(props.username, agent.id, current.conversationId)
+    }
     // 一轮结束：未收到 observation 的推理步骤也停止转圈
     for (const step of reply.steps) step.done = true
     reply.meta ??= {
@@ -223,8 +278,13 @@ watch(
   () => {
     abortCtrl?.abort()
     input.value = ''
+    void restoreHistory()
   },
 )
+
+onMounted(() => {
+  void restoreHistory()
+})
 </script>
 
 <template>

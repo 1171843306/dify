@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
 CREATE INDEX IF NOT EXISTS idx_audit_username ON audit(username);
+CREATE INDEX IF NOT EXISTS idx_audit_conversation
+    ON audit(username, agent_id, conversation_id);
 """
 
 
@@ -100,6 +102,28 @@ class AuditStore:
                 (*where_params, limit, offset),
             ).fetchall()
         return [self._row_to_dict(row) for row in rows], int(total)
+
+    def list_conversation(
+        self,
+        *,
+        username: str,
+        agent_id: str,
+        conversation_id: str,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """按时间正序返回某用户在某 Agent 下、某会话内的问答记录（用于刷新后恢复对话）。"""
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT ts, query, answer, total_tokens, latency_ms, aborted
+                FROM audit
+                WHERE username = ? AND agent_id = ? AND conversation_id = ?
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (username, agent_id, conversation_id, limit),
+            ).fetchall()
+        return [self._row_to_dict(row) for row in rows]
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:

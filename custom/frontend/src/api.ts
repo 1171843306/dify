@@ -1,4 +1,4 @@
-import type { Agent, AuditRow, Me } from './types'
+import type { Agent, AuditRow, HistoryTurn, Me } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -30,6 +30,10 @@ export const api = {
     }),
   logout: () => request<{ ok: boolean }>('/api/logout', { method: 'POST' }),
   agents: () => request<{ agents: Agent[] }>('/api/agents'),
+  history: (agentId: string, conversationId: string) =>
+    request<{ conversation_id: string; turns: HistoryTurn[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/history?conversation_id=${encodeURIComponent(conversationId)}`,
+    ),
   audit: (params: { limit?: number; offset?: number; username?: string } = {}) => {
     const search = new URLSearchParams()
     if (params.limit) search.set('limit', String(params.limit))

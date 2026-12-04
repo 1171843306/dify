@@ -207,6 +207,38 @@ async def chat(
     )
 
 
+# ---------------- 会话历史 ----------------
+
+
+@app.get("/api/agents/{agent_id}/history")
+async def chat_history(
+    agent_id: str,
+    conversation_id: str = "",
+    limit: int = 200,
+    user: UserConfig = Depends(current_user),
+) -> dict:
+    """返回当前用户在该 Agent、该会话下的历史问答（刷新页面后恢复对话）。"""
+    agent = next(
+        (a for a in settings.config.allowed_agents(user.username) if a.id == agent_id),
+        None,
+    )
+    if agent is None:
+        raise HTTPException(status_code=403, detail="无权访问该 Agent")
+
+    cid = conversation_id.strip()
+    if not cid:
+        return {"conversation_id": "", "turns": []}
+
+    limit = max(1, min(limit, 500))
+    turns = audit_store.list_conversation(
+        username=user.username,
+        agent_id=agent.id,
+        conversation_id=cid,
+        limit=limit,
+    )
+    return {"conversation_id": cid, "turns": turns}
+
+
 # ---------------- 审计 ----------------
 
 
