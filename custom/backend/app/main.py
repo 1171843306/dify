@@ -227,6 +227,9 @@ async def chat_history(
 
     cid = conversation_id.strip()
     if not cid:
+        # 浏览器没有记录会话 ID（例如首次使用/更换设备）时，回退到最近一次会话
+        cid = audit_store.latest_conversation_id(username=user.username, agent_id=agent.id)
+    if not cid:
         return {"conversation_id": "", "turns": []}
 
     limit = max(1, min(limit, 500))

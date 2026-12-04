@@ -31,7 +31,8 @@
 - 审计字段：时间、用户、Agent、提问、回答全文、conversation_id、message_id、total_tokens、耗时、是否中止；
 - **会话恢复**：当前 conversation_id 按「用户 + Agent」存在浏览器 localStorage，刷新后
   `GET /api/agents/:id/history?conversation_id=...` 从审计表按原顺序恢复当前会话的问答；
-  点"新会话"清除该会话后刷新为空。数据按用户隔离，接口强制校验归属。
+  本地还没有记录时后端自动回退到最近一次会话；点"新会话"写入重置标记，刷新后为空。
+  数据按用户隔离，接口强制校验归属。
 
 ## 目录结构
 

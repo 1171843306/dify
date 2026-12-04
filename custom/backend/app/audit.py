@@ -103,6 +103,19 @@ class AuditStore:
             ).fetchall()
         return [self._row_to_dict(row) for row in rows], int(total)
 
+    def latest_conversation_id(self, *, username: str, agent_id: str) -> str:
+        """该用户在该 Agent 下最近一次有记录的会话 ID。"""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT conversation_id FROM audit
+                WHERE username = ? AND agent_id = ? AND conversation_id != ''
+                ORDER BY id DESC LIMIT 1
+                """,
+                (username, agent_id),
+            ).fetchone()
+        return row[0] if row else ""
+
     def list_conversation(
         self,
         *,

@@ -70,15 +70,20 @@ async function restoreHistory() {
   const agent = props.agent
   const current = thread.value
   if (!agent || !current || current.messages.length || restoring) return
-  const conversationId = loadConversationId(props.username, agent.id)
-  if (!conversationId) return
+  const stored = loadConversationId(props.username, agent.id)
+  // '' 表示用户明确点了"新会话"；null 表示本地还没记录，由后端给出最近一次会话
+  if (stored === '') return
 
   restoring = true
   try {
-    const { turns } = await api.history(agent.id, conversationId)
+    const { conversation_id: conversationId, turns } = await api.history(
+      agent.id,
+      stored ?? '',
+    )
     // 异步返回后确认仍是同一 Agent 且用户还没开始新的对话
-    if (props.agent?.id !== agent.id || current.messages.length) return
+    if (!conversationId || props.agent?.id !== agent.id || current.messages.length) return
     current.conversationId = conversationId
+    saveConversationId(props.username, agent.id, conversationId)
     for (const turn of turns) {
       current.messages.push({
         key: nextMessageKey(),

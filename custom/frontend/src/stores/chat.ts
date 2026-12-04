@@ -28,18 +28,22 @@ export function resetThread(agentId: string): void {
   chatStore.threads[agentId] = { conversationId: '', messages: [] }
 }
 
-// 当前会话 ID 持久化在浏览器本地（按 用户+Agent），刷新后据此从后端拉取历史
+// 当前会话 ID 持久化在浏览器本地（按 用户+Agent），刷新后据此从后端拉取历史。
+// 返回 null 表示浏览器还没有记录（由后端恢复最近一次会话）；返回 '' 表示用户明确点了"新会话"。
 const CONVERSATION_KEY_PREFIX = 'portal.conversation.'
+const RESET_MARKER = '__reset__'
 
 function conversationKey(username: string, agentId: string): string {
   return `${CONVERSATION_KEY_PREFIX}${username}.${agentId}`
 }
 
-export function loadConversationId(username: string, agentId: string): string {
+export function loadConversationId(username: string, agentId: string): string | null {
   try {
-    return localStorage.getItem(conversationKey(username, agentId)) || ''
+    const value = localStorage.getItem(conversationKey(username, agentId))
+    if (value === null) return null
+    return value === RESET_MARKER ? '' : value
   } catch {
-    return ''
+    return null
   }
 }
 
@@ -49,11 +53,11 @@ export function saveConversationId(
   conversationId: string,
 ): void {
   try {
-    if (conversationId) {
-      localStorage.setItem(conversationKey(username, agentId), conversationId)
-    } else {
-      localStorage.removeItem(conversationKey(username, agentId))
-    }
+    // 空字符串代表"用户点了新会话"，写入标记以抑制刷新时恢复旧会话
+    localStorage.setItem(
+      conversationKey(username, agentId),
+      conversationId || RESET_MARKER,
+    )
   } catch {
     // 隐私模式下 localStorage 可能不可用，忽略即可
   }
