@@ -86,7 +86,7 @@ onMounted(restore)
 
   <template v-else>
     <header class="app-header">
-      <h1 class="brand">ELK日志分析</h1>
+      <h1 class="brand">运维ai助手</h1>
       <nav class="tabs">
         <button :class="{ on: view === 'chat' }" @click="view = 'chat'">对话</button>
         <button

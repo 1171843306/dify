@@ -32,7 +32,7 @@ async function submit() {
 <template>
   <div class="login-page">
     <div class="login-card">
-      <h2>ELK日志分析登录</h2>
+      <h2>运维ai助手登录</h2>
       <label for="username">用户名</label>
       <input
         id="username"
