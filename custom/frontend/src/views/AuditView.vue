@@ -128,7 +128,7 @@ onBeforeUnmount(() => {
         <thead>
           <tr>
             <th>最近时间</th>
-            <th>用户</th>
+            <th v-if="isAdmin">用户</th>
             <th>Agent</th>
             <th>最近提问</th>
             <th>轮数</th>
@@ -145,7 +145,7 @@ onBeforeUnmount(() => {
             @click="openConversation(row)"
           >
             <td>{{ formatTime(row.last_at) }}</td>
-            <td>{{ row.user_name }}（{{ row.username }}）</td>
+            <td v-if="isAdmin">{{ row.user_name }}（{{ row.username }}）</td>
             <td>{{ row.agent_name }}</td>
             <td class="q">{{ previewQuery(row.last_query) }}</td>
             <td>{{ row.turns }}</td>

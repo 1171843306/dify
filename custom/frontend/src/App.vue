@@ -90,12 +90,8 @@ onMounted(restore)
       <h1 class="brand">运维ai助手</h1>
       <nav class="tabs">
         <button :class="{ on: view === 'chat' }" @click="view = 'chat'">对话</button>
-        <button
-          v-if="me.role === 'admin'"
-          :class="{ on: view === 'audit' }"
-          @click="view = 'audit'"
-        >
-          审计日志
+        <button :class="{ on: view === 'audit' }" @click="view = 'audit'">
+          日志
         </button>
         <button
           v-if="me.role === 'admin'"
