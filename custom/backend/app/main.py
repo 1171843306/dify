@@ -16,12 +16,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -499,6 +501,82 @@ async def health() -> dict:
 # 浏览器会按门户域名解析；这里转发到 Dify 主机，签名参数原样透传。
 
 
+_FILENAME_UTF8_RE = re.compile(r"filename\*=UTF-8''([^;]+)")
+_FILENAME_RE = re.compile(r'filename="?([^";]+)"?')
+
+
+def optional_current_user(request: Request) -> PortalUser | None:
+    """文件链接可能被直接打开，不强制登录；能识别到会话用户就记录到归档元信息。"""
+    token = request.cookies.get(COOKIE_NAME)
+    username = verify_session(token, settings.session_secret) if token else None
+    user = user_store.get(username) if username else None
+    return user if user and not user.disabled else None
+
+
+def _safe_filename(name: str, fallback: str = "download") -> str:
+    name = name.replace("\\", "/").split("/")[-1].strip().strip(".")
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)[:120].strip()
+    return name or fallback
+
+
+def _archive_download(
+    request: Request,
+    file_path: str,
+    upstream: httpx.Response,
+    content: bytes,
+) -> None:
+    """把下载的文件留档到 data/files/<日期>/，并写同名 .meta.json。失败不影响下载。"""
+    if not settings.file_archive_enabled or not content:
+        return
+    if len(content) > settings.file_archive_max_bytes:
+        logger.warning("文件过大，跳过留档: %s (%s bytes)", file_path, len(content))
+        return
+
+    disposition = upstream.headers.get("content-disposition", "")
+    filename = ""
+    utf8_match = _FILENAME_UTF8_RE.search(disposition)
+    if utf8_match:
+        filename = unquote(utf8_match.group(1))
+    if not filename:
+        plain_match = _FILENAME_RE.search(disposition)
+        if plain_match:
+            filename = plain_match.group(1)
+    if not filename:
+        filename = Path(file_path).name
+    filename = _safe_filename(filename, f"download{Path(file_path).suffix}")
+
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    target_dir = settings.file_archive_dir / day
+    target = target_dir / filename
+    suffix = Path(filename).suffix
+    stem = Path(filename).stem
+    index = 1
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        while target.exists():
+            target = target_dir / f"{stem}-{index}{suffix}"
+            index += 1
+        target.write_bytes(content)
+
+        user = optional_current_user(request)
+        meta = {
+            "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "username": user.username if user else None,
+            "user_name": user.name if user else None,
+            "source_path": f"/files/{file_path}",
+            "content_type": upstream.headers.get("content-type"),
+            "size": len(content),
+            "filename": target.name,
+        }
+        target.with_name(target.name + ".meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        logger.info("文件已留档: %s", target)
+    except OSError as exc:
+        logger.warning("文件留档失败: %s", exc)
+
+
 @app.get("/files/{file_path:path}")
 async def proxy_dify_file(file_path: str, request: Request) -> Response:
     segments = file_path.split("/")
@@ -542,8 +620,12 @@ async def proxy_dify_file(file_path: str, request: Request) -> Response:
         if value:
             passthrough[name.title()] = value
 
+    content = upstream.content
+    if upstream.status_code == 200:
+        _archive_download(request, file_path, upstream, content)
+
     return Response(
-        content=upstream.content,
+        content=content,
         status_code=upstream.status_code,
         media_type=upstream.headers.get("content-type", "application/octet-stream"),
         headers=passthrough,

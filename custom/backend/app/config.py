@@ -100,6 +100,19 @@ class Settings:
         static_dir = Path(os.getenv("CUSTOM_STATIC_DIR") or (BACKEND_DIR.parent / "frontend" / "dist"))
         self.static_dir = static_dir
 
+        # 文件下载本地留档
+        self.file_archive_enabled = os.getenv("CUSTOM_FILE_ARCHIVE", "1").lower() not in (
+            "0",
+            "false",
+            "no",
+        )
+        self.file_archive_dir = Path(
+            os.getenv("CUSTOM_FILE_ARCHIVE_DIR") or (BACKEND_DIR / "data" / "files")
+        )
+        self.file_archive_max_bytes = int(
+            os.getenv("CUSTOM_FILE_ARCHIVE_MAX_MB", "50")
+        ) * 1024 * 1024
+
         cors_origins = os.getenv("CUSTOM_CORS_ORIGINS", "")
         self.cors_origins = [o.strip() for o in cors_origins.split(",") if o.strip()]
 

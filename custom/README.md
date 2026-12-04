@@ -132,6 +132,9 @@ pnpm build                         # 产物在 custom/frontend/dist
 | `CUSTOM_SESSION_TTL` | 会话有效期（秒），默认 43200（12 小时） |
 | `CUSTOM_AUDIT_DB` | 审计 SQLite 路径 |
 | `CUSTOM_PORTAL_DB` | 用户/权限 SQLite 路径（默认 `backend/data/portal.db`） |
+| `CUSTOM_FILE_ARCHIVE` | 文件下载本地留档开关，默认开启；`0` 关闭 |
+| `CUSTOM_FILE_ARCHIVE_DIR` | 留档目录（默认 `backend/data/files`） |
+| `CUSTOM_FILE_ARCHIVE_MAX_MB` | 单个文件留档上限，默认 50（MB），超出仅转发不落盘 |
 | `CUSTOM_STATIC_DIR` | 前端 dist 目录 |
 | `CUSTOM_HOST` / `CUSTOM_PORT` | 监听地址/端口 |
 | `CUSTOM_COOKIE_SECURE` | HTTPS 部署时设为 `1` |
@@ -201,4 +204,7 @@ git checkout custom && git merge main
 - 禁用/启用：禁用后登录返回 403「账号已被禁用」，已登录会话立即 401；启用后恢复正常登录；
 - 保护规则：重复用户名、短密码、未知 Agent、删除/禁用自己、修改自己角色均被拒绝；
 - 文件下载：AI 生成文档返回的 `/files/tools/...?sign=...` 相对链接由门户代理转发到 Dify，
-  回答里的链接自动转成可点击的下载按钮（新标签打开）；签名过期时提示"文件不存在或下载链接已过期"。
+  回答里的链接自动转成可点击的下载按钮（新标签打开）；签名过期时提示"文件不存在或下载链接已过期"；
+- **文件本地留档**：通过门户下载的文件会另存到 `backend/data/files/<日期>/`，同名文件自动加 `-1`
+  后缀，并在旁边写 `.meta.json`（保存时间、下载用户名、来源路径、大小、类型）；默认开启，
+  超 50MB 只转发不落盘；`data/` 已在 gitignore 中。
