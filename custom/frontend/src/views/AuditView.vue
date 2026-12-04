@@ -13,6 +13,7 @@ const offset = ref(0)
 const loading = ref(false)
 const error = ref('')
 const userFilter = ref('')
+const expandedId = ref<number | null>(null)
 
 const isAdmin = computed(() => props.me.role === 'admin')
 const canPrev = computed(() => offset.value > 0)
@@ -20,6 +21,7 @@ const canNext = computed(() => offset.value + PAGE_SIZE < total.value)
 
 async function load(reset = false) {
   if (reset) offset.value = 0
+  expandedId.value = null
   loading.value = true
   error.value = ''
   try {
@@ -59,7 +61,12 @@ function formatTime(ts: string) {
 }
 
 function previewAnswer(answer: string) {
-  return answer.length > 400 ? `${answer.slice(0, 400)}…` : answer
+  const flat = answer.trim()
+  return flat.length > 160 ? `${flat.slice(0, 160)}…` : flat
+}
+
+function toggleExpand(id: number) {
+  expandedId.value = expandedId.value === id ? null : id
 }
 
 onMounted(() => load(true))
@@ -97,16 +104,37 @@ onMounted(() => load(true))
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in rows" :key="row.id">
-            <td>{{ formatTime(row.ts) }}</td>
-            <td>{{ row.user_name }}（{{ row.username }}）</td>
-            <td>{{ row.agent_name }}</td>
-            <td class="q">{{ row.query }}</td>
-            <td class="a" :title="row.answer">{{ previewAnswer(row.answer) }}</td>
-            <td>{{ row.total_tokens ?? '-' }}</td>
-            <td>{{ row.latency_ms }}ms</td>
-            <td>{{ row.aborted ? '中途停止' : '完成' }}</td>
-          </tr>
+          <template v-for="row in rows" :key="row.id">
+            <tr>
+              <td>{{ formatTime(row.ts) }}</td>
+              <td>{{ row.user_name }}（{{ row.username }}）</td>
+              <td>{{ row.agent_name }}</td>
+              <td class="q">{{ row.query }}</td>
+              <td
+                class="a clickable"
+                :title="expandedId === row.id ? '点击收起' : '点击查看完整内容'"
+                @click="toggleExpand(row.id)"
+              >
+                {{ previewAnswer(row.answer) }}
+                <span v-if="row.answer.length > 160" class="expand-hint">
+                  {{ expandedId === row.id ? '收起' : '展开' }}
+                </span>
+              </td>
+              <td>{{ row.total_tokens ?? '-' }}</td>
+              <td>{{ row.latency_ms }}ms</td>
+              <td>{{ row.aborted ? '中途停止' : '完成' }}</td>
+            </tr>
+            <tr v-if="expandedId === row.id" class="audit-detail-row">
+              <td colspan="8">
+                <div class="audit-detail">
+                  <div class="detail-label">完整提问</div>
+                  <pre>{{ row.query }}</pre>
+                  <div class="detail-label">完整回答</div>
+                  <pre>{{ row.answer || '（空）' }}</pre>
+                </div>
+              </td>
+            </tr>
+          </template>
         </tbody>
       </table>
     </div>
