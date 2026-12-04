@@ -226,6 +226,27 @@ class UserStore:
                 )
             self._conn.commit()
 
+    def migrate_permissions(self, agent_id: str, aliases: list[str]) -> None:
+        """Agent ID 变更后，把历史别名上的权限迁移到当前 ID。"""
+        if not aliases:
+            return
+        placeholders = ",".join("?" for _ in aliases)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT DISTINCT username FROM portal_permissions WHERE agent_id IN ({placeholders})",
+                aliases,
+            ).fetchall()
+            for row in rows:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO portal_permissions (username, agent_id) VALUES (?, ?)",
+                    (row["username"], agent_id),
+                )
+            self._conn.execute(
+                f"DELETE FROM portal_permissions WHERE agent_id IN ({placeholders})",
+                aliases,
+            )
+            self._conn.commit()
+
     @staticmethod
     def _to_user(row: sqlite3.Row | None) -> PortalUser | None:
         if row is None:

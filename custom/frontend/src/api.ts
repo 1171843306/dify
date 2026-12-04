@@ -41,11 +41,17 @@ export const api = {
     request<{ conversation_id: string; turns: HistoryTurn[] }>(
       `/api/agents/${encodeURIComponent(agentId)}/history?conversation_id=${encodeURIComponent(conversationId)}`,
     ),
-  conversations: (params: { limit?: number; offset?: number; username?: string } = {}) => {
+  conversations: (params: {
+    limit?: number
+    offset?: number
+    username?: string
+    agent_id?: string
+  } = {}) => {
     const search = new URLSearchParams()
     if (params.limit) search.set('limit', String(params.limit))
     if (params.offset) search.set('offset', String(params.offset))
     if (params.username) search.set('username', params.username)
+    if (params.agent_id) search.set('agent_id', params.agent_id)
     const qs = search.toString()
     return request<{ rows: ConversationSummary[]; total: number }>(
       `/api/audit/conversations${qs ? `?${qs}` : ''}`,

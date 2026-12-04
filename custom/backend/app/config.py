@@ -51,6 +51,8 @@ class AgentConfig(BaseModel):
     description: str = ""
     # 可选：给单个 Agent 指定不同的 Dify 地址
     base_url: str | None = None
+    # 历史 ID：改名/换 ID 后，旧审计记录与用户权限仍能对应上
+    aliases: list[str] = Field(default_factory=list)
 
     @field_validator("base_url")
     @classmethod

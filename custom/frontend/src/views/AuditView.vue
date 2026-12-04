@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError } from '../api'
-import type { ConversationDetail, ConversationSummary, Me } from '../types'
+import type { Agent, ConversationDetail, ConversationSummary, Me } from '../types'
 import MarkdownBlock from '../components/MarkdownBlock.vue'
 
 const props = defineProps<{ me: Me }>()
@@ -14,6 +14,8 @@ const offset = ref(0)
 const loading = ref(false)
 const error = ref('')
 const userFilter = ref('')
+const agents = ref<Agent[]>([])
+const agentFilter = ref('')
 
 const selectedKey = ref<string | null>(null)
 const detail = ref<ConversationDetail | null>(null)
@@ -33,6 +35,7 @@ async function load(reset = false) {
       limit: PAGE_SIZE,
       offset: offset.value,
       username: isAdmin.value ? userFilter.value.trim() || undefined : undefined,
+      agent_id: agentFilter.value || undefined,
     })
     rows.value = data.rows
     total.value = data.total
@@ -96,7 +99,17 @@ function previewQuery(query: string) {
   return query.length > 60 ? `${query.slice(0, 60)}…` : query
 }
 
+async function loadAgents() {
+  try {
+    const data = await api.agents()
+    agents.value = data.agents
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 401) emit('unauthorized')
+  }
+}
+
 onMounted(() => {
+  void loadAgents()
   void load(true)
   window.addEventListener('keydown', onKeydown)
 })
@@ -113,6 +126,12 @@ onBeforeUnmount(() => {
         <input v-model="userFilter" placeholder="按用户名筛选（留空看全部）" @keydown.enter="load(true)">
         <button @click="load(true)">查询</button>
       </template>
+      <select v-model="agentFilter" class="agent-filter" @change="load(true)">
+        <option value="">全部 Agent</option>
+        <option v-for="agent in agents" :key="agent.id" :value="agent.id">
+          {{ agent.name }}
+        </option>
+      </select>
       <button :disabled="loading" @click="load()">{{ loading ? '加载中…' : '刷新' }}</button>
       <span class="count">共 {{ total }} 个会话</span>
       <span class="spacer" />

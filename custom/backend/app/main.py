@@ -44,6 +44,10 @@ app = FastAPI(title="Dify Custom Portal", version="0.1.0")
 
 audit_store = AuditStore(settings.audit_db_path)
 user_store = UserStore(settings.portal_db_path, settings.config)
+# Agent ID 变更时，把历史别名上的用户权限迁移到当前 ID
+for _agent in settings.config.agents:
+    if _agent.aliases:
+        user_store.migrate_permissions(_agent.id, _agent.aliases)
 login_limiter = LoginRateLimiter()
 
 if settings.cors_origins:
@@ -88,7 +92,19 @@ def allowed_agents(user: PortalUser) -> list[AgentConfig]:
     if user.role == "admin":
         return list(settings.config.agents)
     permitted = set(user_store.permissions_for(user.username))
-    return [agent for agent in settings.config.agents if agent.id in permitted]
+    return [
+        agent
+        for agent in settings.config.agents
+        if any(variant in permitted for variant in _agent_id_variants(agent.id))
+    ]
+
+
+def _agent_id_variants(agent_id: str) -> list[str]:
+    """当前 ID + 历史别名，用于兼容改名前的审计记录与权限。"""
+    for agent in settings.config.agents:
+        if agent.id == agent_id or agent_id in agent.aliases:
+            return list(dict.fromkeys([agent.id, *agent.aliases]))
+    return [agent_id]
 
 
 class LoginRequest(BaseModel):
@@ -363,16 +379,19 @@ async def chat_history(
         raise HTTPException(status_code=403, detail="无权访问该 Agent")
 
     cid = conversation_id.strip()
+    agent_ids = _agent_id_variants(agent.id)
     if not cid:
         # 浏览器没有记录会话 ID（例如首次使用/更换设备）时，回退到最近一次会话
-        cid = audit_store.latest_conversation_id(username=user.username, agent_id=agent.id)
+        cid = audit_store.latest_conversation_id(
+            username=user.username, agent_ids=agent_ids
+        )
     if not cid:
         return {"conversation_id": "", "turns": []}
 
     limit = max(1, min(limit, 500))
     turns = audit_store.list_conversation(
         username=user.username,
-        agent_id=agent.id,
+        agent_ids=agent_ids,
         conversation_id=cid,
         limit=limit,
     )
@@ -382,20 +401,38 @@ async def chat_history(
 # ---------------- 审计 ----------------
 
 
+def _apply_current_agent_names(rows: list[dict]) -> None:
+    """display 层使用 config.json 里的最新 Agent 名称（含历史别名）；未知 Agent 回退历史名称。"""
+    names: dict[str, str] = {}
+    for agent in settings.config.agents:
+        names[agent.id] = agent.name
+        for alias in agent.aliases:
+            names[alias] = agent.name
+    for row in rows:
+        current = names.get(str(row.get("agent_id") or ""))
+        if current:
+            row["agent_name"] = current
+
+
 @app.get("/api/audit/conversations")
 async def list_audit_conversations(
     limit: int = 50,
     offset: int = 0,
     username: str | None = None,
+    agent_id: str | None = None,
     user: PortalUser = Depends(current_user),
 ) -> dict:
-    """审计列表：按会话聚合，一个会话一行。"""
+    """日志列表：按会话聚合，一个会话一行；支持按用户、Agent 过滤。"""
     limit = max(1, min(limit, 200))
     offset = max(0, offset)
     effective_username = username if user.role == "admin" else user.username
     rows, total = audit_store.list_conversations(
-        limit=limit, offset=offset, username=effective_username
+        limit=limit,
+        offset=offset,
+        username=effective_username,
+        agent_ids=_agent_id_variants(agent_id) if agent_id else None,
     )
+    _apply_current_agent_names(rows)
     return {"rows": rows, "total": total}
 
 
@@ -411,6 +448,7 @@ async def audit_conversation_detail(
     if user.role != "admin" and any(t["username"] != user.username for t in turns):
         raise HTTPException(status_code=403, detail="无权查看该会话")
 
+    _apply_current_agent_names(turns)
     first, last = turns[0], turns[-1]
     summary = {
         "conversation_id": first["conversation_id"],
@@ -441,6 +479,7 @@ async def list_audit(
     # 普通用户只能看自己的记录
     effective_username = username if user.role == "admin" else user.username
     rows, total = audit_store.list(limit=limit, offset=offset, username=effective_username)
+    _apply_current_agent_names(rows)
     return {"rows": rows, "total": total}
 
 

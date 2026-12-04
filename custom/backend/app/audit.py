@@ -104,16 +104,19 @@ class AuditStore:
             ).fetchall()
         return [self._row_to_dict(row) for row in rows], int(total)
 
-    def latest_conversation_id(self, *, username: str, agent_id: str) -> str:
-        """该用户在该 Agent 下最近一次有记录的会话 ID。"""
+    def latest_conversation_id(self, *, username: str, agent_ids: list[str]) -> str:
+        """该用户在这些 Agent（含历史别名）下最近一次有记录的会话 ID。"""
+        if not agent_ids:
+            return ""
+        placeholders = ",".join("?" for _ in agent_ids)
         with self._lock:
             row = self._conn.execute(
-                """
+                f"""
                 SELECT conversation_id FROM audit
-                WHERE username = ? AND agent_id = ? AND conversation_id != ''
+                WHERE username = ? AND agent_id IN ({placeholders}) AND conversation_id != ''
                 ORDER BY id DESC LIMIT 1
                 """,
-                (username, agent_id),
+                (username, *agent_ids),
             ).fetchone()
         return row[0] if row else ""
 
@@ -121,21 +124,24 @@ class AuditStore:
         self,
         *,
         username: str,
-        agent_id: str,
+        agent_ids: list[str],
         conversation_id: str,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
         """按时间正序返回某用户在某 Agent 下、某会话内的问答记录（用于刷新后恢复对话）。"""
+        if not agent_ids:
+            return []
+        placeholders = ",".join("?" for _ in agent_ids)
         with self._lock:
             rows = self._conn.execute(
-                """
+                f"""
                 SELECT ts, query, answer, total_tokens, latency_ms, aborted
                 FROM audit
-                WHERE username = ? AND agent_id = ? AND conversation_id = ?
+                WHERE username = ? AND agent_id IN ({placeholders}) AND conversation_id = ?
                 ORDER BY id ASC
                 LIMIT ?
                 """,
-                (username, agent_id, conversation_id, limit),
+                (username, *agent_ids, conversation_id, limit),
             ).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
@@ -161,14 +167,23 @@ class AuditStore:
         limit: int = 50,
         offset: int = 0,
         username: str | None = None,
+        agent_ids: list[str] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """按 conversation_id 聚合审计记录，一个会话一行。
 
         没有 conversation_id 的记录（如上游连接失败）用 "row:<id>" 作为独立分组，
         保证它们仍然出现在审计列表里。
         """
-        where = "WHERE username = ?" if username else ""
-        params: tuple[Any, ...] = (username,) if username else ()
+        conditions: list[str] = []
+        params: list[Any] = []
+        if username:
+            conditions.append("username = ?")
+            params.append(username)
+        if agent_ids:
+            placeholders = ",".join("?" for _ in agent_ids)
+            conditions.append(f"agent_id IN ({placeholders})")
+            params.extend(agent_ids)
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
         group_expr = self._group_key_sql()
         group_expr_latest = self._group_key_sql("a2")

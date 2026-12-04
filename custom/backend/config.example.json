@@ -29,7 +29,8 @@
       "id": "crm-agent",
       "name": "CRM 知识库助手",
       "description": "企业 CRM 知识库问答",
-      "api_key": "app-REPLACE_ME"
+      "api_key": "app-REPLACE_ME",
+      "aliases": []
     }
   ],
   "permissions": {
