@@ -36,6 +36,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .audit import AuditEntry, AuditStore
 from .config import AgentConfig, settings
 from .dify import ChatProxy, friendly_network_error, sse_event
+from .file_archive import ArchivedFile, FileArchiveStore
 from .security import LoginRateLimiter, issue_session, verify_password, verify_session
 from .users import PortalUser, UserStore
 
@@ -48,6 +49,37 @@ app = FastAPI(title="Dify Custom Portal", version="0.1.0")
 
 audit_store = AuditStore(settings.audit_db_path)
 user_store = UserStore(settings.portal_db_path, settings.config)
+archive_store = FileArchiveStore(settings.audit_db_path)
+
+
+def _backfill_archive_index() -> None:
+    """把历史上只写了 .meta.json 的留档补进索引表。"""
+    root = settings.file_archive_dir
+    if not root.is_dir():
+        return
+    for meta_path in root.glob("*/*.meta.json"):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            source_path = meta.get("source_path")
+            local_path = meta_path.with_name(meta_path.name[: -len(".meta.json")])
+            if not source_path or not local_path.is_file():
+                continue
+            if archive_store.get(source_path):
+                continue
+            archive_store.put(
+                source_path=source_path,
+                local_path=str(local_path),
+                filename=meta.get("filename") or local_path.name,
+                content_type=meta.get("content_type"),
+                size=int(meta.get("size") or local_path.stat().st_size),
+                username=meta.get("username"),
+                saved_at=meta.get("saved_at") or "",
+            )
+        except (OSError, ValueError):
+            continue
+
+
+_backfill_archive_index()
 # Agent ID 变更时，把历史别名上的用户权限迁移到当前 ID
 for _agent in settings.config.agents:
     if _agent.aliases:
@@ -352,6 +384,9 @@ async def chat(
                     aborted=aborted or not proxy.completed,
                 )
             )
+            # 回答里引用了生成的文件：主动抓取并留档，避免一次性签名链接过期后无法下载
+            if proxy.completed and settings.file_archive_enabled:
+                asyncio.create_task(_archive_answer_files(proxy.answer, user))
 
     return StreamingResponse(
         event_stream(),
@@ -519,20 +554,35 @@ def _safe_filename(name: str, fallback: str = "download") -> str:
     return name or fallback
 
 
-def _archive_download(
-    request: Request,
+def _archived_response(entry: ArchivedFile) -> FileResponse:
+    return FileResponse(
+        entry.local_path,
+        media_type=entry.content_type or "application/octet-stream",
+        filename=entry.filename,
+    )
+
+
+def _save_archive(
+    *,
+    source_path: str,
     file_path: str,
-    upstream: httpx.Response,
+    headers: httpx.Headers,
     content: bytes,
+    username: str | None,
+    user_name: str | None,
 ) -> None:
-    """把下载的文件留档到 data/files/<日期>/，并写同名 .meta.json。失败不影响下载。"""
+    """把文件留档到 data/files/<日期>/ 并写入索引；失败不影响下载。"""
     if not settings.file_archive_enabled or not content:
         return
     if len(content) > settings.file_archive_max_bytes:
-        logger.warning("文件过大，跳过留档: %s (%s bytes)", file_path, len(content))
+        logger.warning("文件过大，跳过留档: %s (%s bytes)", source_path, len(content))
         return
 
-    disposition = upstream.headers.get("content-disposition", "")
+    existing = archive_store.get(source_path)
+    if existing and Path(existing.local_path).is_file():
+        return
+
+    disposition = headers.get("content-disposition", "") or ""
     filename = ""
     utf8_match = _FILENAME_UTF8_RE.search(disposition)
     if utf8_match:
@@ -558,13 +608,14 @@ def _archive_download(
             index += 1
         target.write_bytes(content)
 
-        user = optional_current_user(request)
+        saved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        content_type = headers.get("content-type")
         meta = {
-            "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "username": user.username if user else None,
-            "user_name": user.name if user else None,
-            "source_path": f"/files/{file_path}",
-            "content_type": upstream.headers.get("content-type"),
+            "saved_at": saved_at,
+            "username": username,
+            "user_name": user_name,
+            "source_path": source_path,
+            "content_type": content_type,
             "size": len(content),
             "filename": target.name,
         }
@@ -572,9 +623,92 @@ def _archive_download(
             json.dumps(meta, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
-        logger.info("文件已留档: %s", target)
+        archive_store.put(
+            source_path=source_path,
+            local_path=str(target),
+            filename=target.name,
+            content_type=content_type,
+            size=len(content),
+            username=username,
+            saved_at=saved_at,
+        )
+        logger.info("文件已留档: %s -> %s", source_path, target)
     except OSError as exc:
         logger.warning("文件留档失败: %s", exc)
+
+
+def _archive_download(
+    request: Request,
+    file_path: str,
+    upstream: httpx.Response,
+    content: bytes,
+) -> None:
+    if not settings.file_archive_enabled:
+        return
+    user = optional_current_user(request)
+    _save_archive(
+        source_path=f"/files/{file_path}",
+        file_path=file_path,
+        headers=upstream.headers,
+        content=content,
+        username=user.username if user else None,
+        user_name=user.name if user else None,
+    )
+
+
+_FILE_LINK_RE = re.compile(r"/files/[^\s\"'<>)\]`]+")
+
+
+def _extract_file_links(text: str) -> list[str]:
+    normalized = text.replace("\\u0026", "&").replace("&amp;", "&")
+    return list(dict.fromkeys(_FILE_LINK_RE.findall(normalized)))
+
+
+async def _archive_answer_files(answer: str, user: PortalUser) -> None:
+    """对话结束后主动抓取回答中的文件链接并留档（Dify 签名链接是一次性的）。"""
+    links = _extract_file_links(answer)[:20]
+    if not links:
+        return
+    parts = urlsplit(settings.config.dify.base_url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    timeout = httpx.Timeout(
+        connect=settings.config.dify.connect_timeout_seconds,
+        read=60.0,
+        write=10.0,
+        pool=10.0,
+    )
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for link in links:
+                path, _, query = link.partition("?")
+                if not path.startswith("/files/"):
+                    continue
+                existing = archive_store.get(path)
+                if existing and Path(existing.local_path).is_file():
+                    continue
+                target = f"{origin}{path}"
+                if query:
+                    target = f"{target}?{query}"
+                try:
+                    response = await client.get(target, follow_redirects=True)
+                except httpx.HTTPError as exc:
+                    logger.warning("主动留档失败 %s: %s", path, exc)
+                    continue
+                if response.status_code != 200:
+                    logger.warning(
+                        "主动留档失败 %s: status=%s", path, response.status_code
+                    )
+                    continue
+                _save_archive(
+                    source_path=path,
+                    file_path=path.removeprefix("/files/"),
+                    headers=response.headers,
+                    content=response.content,
+                    username=user.username,
+                    user_name=user.name,
+                )
+    except Exception:
+        logger.exception("主动归档文件异常")
 
 
 @app.get("/files/{file_path:path}")
@@ -582,6 +716,11 @@ async def proxy_dify_file(file_path: str, request: Request) -> Response:
     segments = file_path.split("/")
     if ".." in segments or not file_path:
         raise HTTPException(status_code=404, detail="not found")
+
+    source_path = f"/files/{file_path}"
+    archived = archive_store.get(source_path)
+    if archived and Path(archived.local_path).is_file():
+        return _archived_response(archived)
 
     parts = urlsplit(settings.config.dify.base_url)
     target = f"{parts.scheme}://{parts.netloc}/files/{file_path}"
@@ -606,6 +745,10 @@ async def proxy_dify_file(file_path: str, request: Request) -> Response:
         raise HTTPException(status_code=502, detail=friendly_network_error(exc))
 
     if upstream.status_code >= 400:
+        # 签名是一次性的：可能刚被主动留档消费掉，回查本地索引
+        archived = archive_store.get(source_path)
+        if archived and Path(archived.local_path).is_file():
+            return _archived_response(archived)
         logger.warning(
             "Dify 文件下载失败 status=%s url=%s", upstream.status_code, target
         )
