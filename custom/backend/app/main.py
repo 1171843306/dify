@@ -245,6 +245,53 @@ async def chat_history(
 # ---------------- 审计 ----------------
 
 
+@app.get("/api/audit/conversations")
+async def list_audit_conversations(
+    limit: int = 50,
+    offset: int = 0,
+    username: str | None = None,
+    user: UserConfig = Depends(current_user),
+) -> dict:
+    """审计列表：按会话聚合，一个会话一行。"""
+    limit = max(1, min(limit, 200))
+    offset = max(0, offset)
+    effective_username = username if user.role == "admin" else user.username
+    rows, total = audit_store.list_conversations(
+        limit=limit, offset=offset, username=effective_username
+    )
+    return {"rows": rows, "total": total}
+
+
+@app.get("/api/audit/conversations/{group_key}")
+async def audit_conversation_detail(
+    group_key: str,
+    user: UserConfig = Depends(current_user),
+) -> dict:
+    """会话详情：按时间正序返回该会话内所有问答。"""
+    turns = audit_store.conversation_turns(group_key, limit=500)
+    if not turns:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    if user.role != "admin" and any(t["username"] != user.username for t in turns):
+        raise HTTPException(status_code=403, detail="无权查看该会话")
+
+    first, last = turns[0], turns[-1]
+    summary = {
+        "conversation_id": first["conversation_id"],
+        "key": group_key,
+        "username": first["username"],
+        "user_name": first["user_name"],
+        "agent_id": first["agent_id"],
+        "agent_name": first["agent_name"],
+        "started_at": first["ts"],
+        "last_at": last["ts"],
+        "turns": len(turns),
+        "total_tokens": sum(int(t["total_tokens"] or 0) for t in turns),
+        "last_query": last["query"],
+        "last_aborted": last["aborted"],
+    }
+    return {"conversation": summary, "turns": turns}
+
+
 @app.get("/api/audit")
 async def list_audit(
     limit: int = 50,

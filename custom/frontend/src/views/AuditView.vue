@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError } from '../api'
-import type { AuditRow, Me } from '../types'
+import type { ConversationDetail, ConversationSummary, Me } from '../types'
 import MarkdownBlock from '../components/MarkdownBlock.vue'
 
 const props = defineProps<{ me: Me }>()
 const emit = defineEmits<{ unauthorized: [] }>()
 
-const PAGE_SIZE = 100
-const rows = ref<AuditRow[]>([])
+const PAGE_SIZE = 50
+const rows = ref<ConversationSummary[]>([])
 const total = ref(0)
 const offset = ref(0)
 const loading = ref(false)
 const error = ref('')
 const userFilter = ref('')
-const expandedId = ref<number | null>(null)
+
+const selectedKey = ref<string | null>(null)
+const detail = ref<ConversationDetail | null>(null)
+const detailLoading = ref(false)
+const detailError = ref('')
 
 const isAdmin = computed(() => props.me.role === 'admin')
 const canPrev = computed(() => offset.value > 0)
@@ -22,11 +26,10 @@ const canNext = computed(() => offset.value + PAGE_SIZE < total.value)
 
 async function load(reset = false) {
   if (reset) offset.value = 0
-  expandedId.value = null
   loading.value = true
   error.value = ''
   try {
-    const data = await api.audit({
+    const data = await api.conversations({
       limit: PAGE_SIZE,
       offset: offset.value,
       username: isAdmin.value ? userFilter.value.trim() || undefined : undefined,
@@ -56,21 +59,51 @@ function nextPage() {
   void load()
 }
 
+async function openConversation(row: ConversationSummary) {
+  selectedKey.value = row.conversation_id
+  detail.value = null
+  detailError.value = ''
+  detailLoading.value = true
+  try {
+    detail.value = await api.conversation(row.conversation_id)
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 401) {
+      emit('unauthorized')
+    } else {
+      detailError.value = cause instanceof Error ? cause.message : '加载失败'
+    }
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function closeDrawer() {
+  selectedKey.value = null
+  detail.value = null
+  detailError.value = ''
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && selectedKey.value) closeDrawer()
+}
+
 function formatTime(ts: string) {
   const date = new Date(ts)
   return Number.isNaN(date.getTime()) ? ts : date.toLocaleString('zh-CN', { hour12: false })
 }
 
-function previewAnswer(answer: string) {
-  const flat = answer.trim()
-  return flat.length > 160 ? `${flat.slice(0, 160)}…` : flat
+function previewQuery(query: string) {
+  return query.length > 60 ? `${query.slice(0, 60)}…` : query
 }
 
-function toggleExpand(id: number) {
-  expandedId.value = expandedId.value === id ? null : id
-}
+onMounted(() => {
+  void load(true)
+  window.addEventListener('keydown', onKeydown)
+})
 
-onMounted(() => load(true))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+})
 </script>
 
 <template>
@@ -81,7 +114,7 @@ onMounted(() => load(true))
         <button @click="load(true)">查询</button>
       </template>
       <button :disabled="loading" @click="load()">{{ loading ? '加载中…' : '刷新' }}</button>
-      <span class="count">共 {{ total }} 条</span>
+      <span class="count">共 {{ total }} 个会话</span>
       <span class="spacer" />
       <button :disabled="!canPrev" @click="prevPage">上一页</button>
       <button :disabled="!canNext" @click="nextPage">下一页</button>
@@ -94,53 +127,74 @@ onMounted(() => load(true))
       <table v-else class="audit-table">
         <thead>
           <tr>
-            <th>时间</th>
+            <th>最近时间</th>
             <th>用户</th>
             <th>Agent</th>
-            <th>提问</th>
-            <th>回答</th>
+            <th>最近提问</th>
+            <th>轮数</th>
             <th>tokens</th>
-            <th>耗时</th>
-            <th>状态</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <template v-for="row in rows" :key="row.id">
-            <tr>
-              <td>{{ formatTime(row.ts) }}</td>
-              <td>{{ row.user_name }}（{{ row.username }}）</td>
-              <td>{{ row.agent_name }}</td>
-              <td class="q">{{ row.query }}</td>
-              <td
-                class="a clickable"
-                :title="expandedId === row.id ? '点击收起' : '点击查看完整内容'"
-                @click="toggleExpand(row.id)"
-              >
-                {{ previewAnswer(row.answer) }}
-                <span v-if="row.answer.length > 160" class="expand-hint">
-                  {{ expandedId === row.id ? '收起' : '展开' }}
-                </span>
-              </td>
-              <td>{{ row.total_tokens ?? '-' }}</td>
-              <td>{{ row.latency_ms }}ms</td>
-              <td>{{ row.aborted ? '中途停止' : '完成' }}</td>
-            </tr>
-            <tr v-if="expandedId === row.id" class="audit-detail-row">
-              <td colspan="8">
-                <div class="audit-detail">
-                  <div class="detail-label">完整提问</div>
-                  <div class="audit-question">{{ row.query }}</div>
-                  <div class="detail-label">完整回答</div>
-                  <div v-if="row.answer" class="audit-answer">
-                    <MarkdownBlock :text="row.answer" />
-                  </div>
-                  <div v-else class="audit-empty">（空）</div>
-                </div>
-              </td>
-            </tr>
-          </template>
+          <tr
+            v-for="row in rows"
+            :key="row.conversation_id"
+            class="clickable"
+            :class="{ selected: selectedKey === row.conversation_id }"
+            @click="openConversation(row)"
+          >
+            <td>{{ formatTime(row.last_at) }}</td>
+            <td>{{ row.user_name }}（{{ row.username }}）</td>
+            <td>{{ row.agent_name }}</td>
+            <td class="q">{{ previewQuery(row.last_query) }}</td>
+            <td>{{ row.turns }}</td>
+            <td>{{ row.total_tokens || '-' }}</td>
+            <td><span class="link-text">查看对话</span></td>
+          </tr>
         </tbody>
       </table>
     </div>
+
+    <Teleport to="body">
+      <template v-if="selectedKey">
+        <div class="drawer-overlay" @click="closeDrawer" />
+        <aside class="audit-drawer" role="dialog" aria-label="会话详情">
+          <header class="drawer-header">
+            <div class="drawer-titles">
+              <div class="drawer-title">
+                {{ detail ? `${detail.conversation.agent_name} · ${detail.conversation.user_name}` : '会话详情' }}
+              </div>
+              <div v-if="detail" class="drawer-sub">
+                {{ detail.conversation.turns }} 轮 · {{ detail.conversation.total_tokens }} tokens ·
+                {{ formatTime(detail.conversation.started_at) }} ~ {{ formatTime(detail.conversation.last_at) }}<br>
+                会话 ID：{{ detail.conversation.conversation_id || '（无会话 ID）' }}
+              </div>
+            </div>
+            <button class="drawer-close" @click="closeDrawer">关闭</button>
+          </header>
+
+          <div class="drawer-body">
+            <div v-if="detailLoading" class="empty">加载中…</div>
+            <p v-else-if="detailError" class="error-text">{{ detailError }}</p>
+            <template v-else-if="detail">
+              <div v-for="(turn, index) in detail.turns" :key="index" class="turn">
+                <div class="turn-head">第 {{ index + 1 }} 轮</div>
+                <div class="turn-q">{{ turn.query }}</div>
+                <div class="turn-a">
+                  <MarkdownBlock v-if="turn.answer" :text="turn.answer" />
+                  <span v-else class="empty">（本轮未产生回答）</span>
+                </div>
+                <div class="turn-meta">
+                  {{ formatTime(turn.ts) }} · {{ turn.latency_ms }}ms
+                  <template v-if="turn.total_tokens"> · {{ turn.total_tokens }} tokens</template>
+                  <template v-if="turn.aborted"> · 中途停止</template>
+                </div>
+              </div>
+            </template>
+          </div>
+        </aside>
+      </template>
+    </Teleport>
   </div>
 </template>

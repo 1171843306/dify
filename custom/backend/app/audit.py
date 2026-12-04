@@ -28,6 +28,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
 CREATE INDEX IF NOT EXISTS idx_audit_username ON audit(username);
 CREATE INDEX IF NOT EXISTS idx_audit_conversation
     ON audit(username, agent_id, conversation_id);
+CREATE INDEX IF NOT EXISTS idx_audit_conversation_id ON audit(conversation_id);
 """
 
 
@@ -143,3 +144,101 @@ class AuditStore:
         data = dict(row)
         data["aborted"] = bool(data["aborted"])
         return data
+
+    # ---------------- 会话维度（审计页） ----------------
+
+    @staticmethod
+    def _group_key_sql(alias: str = "") -> str:
+        prefix = f"{alias}." if alias else ""
+        return (
+            f"CASE WHEN {prefix}conversation_id = '' "
+            f"THEN 'row:' || {prefix}id ELSE {prefix}conversation_id END"
+        )
+
+    def list_conversations(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        username: str | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """按 conversation_id 聚合审计记录，一个会话一行。
+
+        没有 conversation_id 的记录（如上游连接失败）用 "row:<id>" 作为独立分组，
+        保证它们仍然出现在审计列表里。
+        """
+        where = "WHERE username = ?" if username else ""
+        params: tuple[Any, ...] = (username,) if username else ()
+
+        group_expr = self._group_key_sql()
+        group_expr_latest = self._group_key_sql("a2")
+
+        with self._lock:
+            total = self._conn.execute(
+                f"SELECT COUNT(DISTINCT {group_expr}) FROM audit {where}",
+                params,
+            ).fetchone()[0]
+            rows = self._conn.execute(
+                f"""
+                SELECT
+                    group_key AS conversation_id,
+                    username, user_name, agent_id, agent_name,
+                    MIN(ts) AS started_at,
+                    MAX(ts) AS last_at,
+                    COUNT(*) AS turns,
+                    SUM(COALESCE(total_tokens, 0)) AS total_tokens,
+                    (
+                        SELECT a2.query FROM audit a2
+                        WHERE {group_expr_latest} = group_key
+                        ORDER BY a2.id DESC LIMIT 1
+                    ) AS last_query,
+                    (
+                        SELECT a2.aborted FROM audit a2
+                        WHERE {group_expr_latest} = group_key
+                        ORDER BY a2.id DESC LIMIT 1
+                    ) AS last_aborted
+                FROM (
+                    SELECT *, {group_expr} AS group_key
+                    FROM audit
+                    {where}
+                )
+                GROUP BY group_key
+                ORDER BY MAX(id) DESC
+                LIMIT ? OFFSET ?
+                """,
+                (*params, limit, offset),
+            ).fetchall()
+
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            data = dict(row)
+            data["last_aborted"] = bool(data["last_aborted"])
+            result.append(data)
+        return result, int(total)
+
+    def conversation_turns(self, group_key: str, limit: int = 500) -> list[dict[str, Any]]:
+        """会话内的完整问答（按时间正序）；group_key 为 "row:<id>" 时只返回单条。"""
+        base = """
+            SELECT ts, username, user_name, agent_id, agent_name,
+                   query, answer, conversation_id, total_tokens, latency_ms, aborted
+            FROM audit
+        """
+        if group_key.startswith("row:"):
+            try:
+                row_id = int(group_key[len("row:") :])
+            except ValueError:
+                return []
+            sql = base + " WHERE id = ?"
+            params: tuple[Any, ...] = (row_id,)
+        else:
+            sql = base + " WHERE conversation_id = ? ORDER BY id ASC LIMIT ?"
+            params = (group_key, limit)
+
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            data = dict(row)
+            data["aborted"] = bool(data["aborted"])
+            result.append(data)
+        return result

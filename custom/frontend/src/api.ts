@@ -1,4 +1,10 @@
-import type { Agent, AuditRow, HistoryTurn, Me } from './types'
+import type {
+  Agent,
+  ConversationDetail,
+  ConversationSummary,
+  HistoryTurn,
+  Me,
+} from './types'
 
 export class ApiError extends Error {
   status: number
@@ -34,14 +40,20 @@ export const api = {
     request<{ conversation_id: string; turns: HistoryTurn[] }>(
       `/api/agents/${encodeURIComponent(agentId)}/history?conversation_id=${encodeURIComponent(conversationId)}`,
     ),
-  audit: (params: { limit?: number; offset?: number; username?: string } = {}) => {
+  conversations: (params: { limit?: number; offset?: number; username?: string } = {}) => {
     const search = new URLSearchParams()
     if (params.limit) search.set('limit', String(params.limit))
     if (params.offset) search.set('offset', String(params.offset))
     if (params.username) search.set('username', params.username)
     const qs = search.toString()
-    return request<{ rows: AuditRow[]; total: number }>(`/api/audit${qs ? `?${qs}` : ''}`)
+    return request<{ rows: ConversationSummary[]; total: number }>(
+      `/api/audit/conversations${qs ? `?${qs}` : ''}`,
+    )
   },
+  conversation: (groupKey: string) =>
+    request<ConversationDetail>(
+      `/api/audit/conversations/${encodeURIComponent(groupKey)}`,
+    ),
 }
 
 export interface DifyEvent {

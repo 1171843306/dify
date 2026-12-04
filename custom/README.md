@@ -14,7 +14,9 @@
                         ├─ GET  /api/me
                         ├─ GET  /api/agents             按 permissions 过滤
                         ├─ POST /api/agents/:id/chat    鉴权 → 代理 → SSE 透传 → 审计落库
-                        ├─ GET  /api/audit              admin 看全部，普通用户看自己
+                        ├─ GET  /api/agents/:id/history 按会话恢复历史问答
+                        ├─ GET  /api/audit/conversations 会话维度审计列表（admin 看全部）
+                        ├─ GET  /api/audit/conversations/:key 会话详情（全部问答）
                         └─ data/audit.db                SQLite 审计
                                │ Bearer <app-key>，仅服务端持有
                                ▼
@@ -163,6 +165,7 @@ git checkout custom && git merge main
 - 兼容 **Agent 型应用**：`agent_message` 分片实时显示，最终 `message` 全量答案自动去重；
   已在真实 Dify UAT（Agent 应用）验证，含思考步骤收尾与 token 统计；
 - 中途停止：前端显示"已停止"，后端审计 `aborted=true`，上游连接中断；
-- 审计页：admin 看全部、普通用户只看自己、按用户筛选、分页；
-- 刷新恢复：对话按原顺序恢复（含耗时/tokens/停止标记），点"新会话"后刷新为空；
-- 审计回答点击展开，完整回答按 Markdown 渲染（表格/代码块），超长内容滚动查看。
+- 审计页：**按会话聚合**（一个对话一行，显示轮数/累计 tokens/最近提问），点击行在**右侧抽屉**
+  查看该会话全部问答（按轮次顺序、Markdown 渲染、含每轮耗时/tokens/停止标记）；
+  admin 看全部、普通用户只看自己、按用户筛选、分页；无会话 ID 的记录（如连接失败）单独成行；
+- 刷新恢复：对话按原顺序恢复（含耗时/tokens/停止标记），点"新会话"后刷新为空。

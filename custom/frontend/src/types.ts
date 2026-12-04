@@ -44,8 +44,21 @@ export interface HistoryTurn {
   aborted: boolean
 }
 
-export interface AuditRow {
-  id: number
+export interface ConversationSummary {
+  conversation_id: string
+  username: string
+  user_name: string
+  agent_id: string
+  agent_name: string
+  started_at: string
+  last_at: string
+  turns: number
+  total_tokens: number
+  last_query: string
+  last_aborted: boolean
+}
+
+export interface ConversationTurn {
   ts: string
   username: string
   user_name: string
@@ -54,8 +67,12 @@ export interface AuditRow {
   query: string
   answer: string
   conversation_id: string
-  message_id: string
   total_tokens: number | null
   latency_ms: number
   aborted: boolean
+}
+
+export interface ConversationDetail {
+  conversation: ConversationSummary
+  turns: ConversationTurn[]
 }
