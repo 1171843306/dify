@@ -74,6 +74,7 @@ export const api = {
       password?: string
       role?: 'admin' | 'user'
       agent_ids?: string[]
+      disabled?: boolean
     },
   ) =>
     request<PortalUser>(`/api/admin/users/${encodeURIComponent(username)}`, {

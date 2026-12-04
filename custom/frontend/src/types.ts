@@ -40,6 +40,7 @@ export interface PortalUser {
   name: string
   role: 'admin' | 'user'
   agent_ids: string[]
+  disabled: boolean
   created_at: string
   updated_at: string
 }

@@ -765,6 +765,28 @@ button.danger:hover {
   color: var(--text-2);
 }
 
+.user-search {
+  width: 220px;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: #e7f6ec;
+  color: #1f7a3d;
+}
+
+.status-badge.disabled {
+  background: #fdecec;
+  color: var(--danger);
+}
+
+.audit-table tr.row-disabled td {
+  color: var(--text-3);
+}
+
 /* ---------- 弹窗 ---------- */
 .modal-overlay {
   position: fixed;

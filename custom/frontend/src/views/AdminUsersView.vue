@@ -10,6 +10,7 @@ const users = ref<PortalUser[]>([])
 const agents = ref<Agent[]>([])
 const loading = ref(false)
 const error = ref('')
+const searchQuery = ref('')
 
 const dialogOpen = ref(false)
 const editing = ref<PortalUser | null>(null)
@@ -26,6 +27,20 @@ const form = reactive({
 const deleteTarget = ref<PortalUser | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
+
+const disableTarget = ref<PortalUser | null>(null)
+const toggling = ref(false)
+const disableError = ref('')
+
+const filteredUsers = computed(() => {
+  const keyword = searchQuery.value.trim().toLowerCase()
+  if (!keyword) return users.value
+  return users.value.filter(
+    (user) =>
+      user.username.toLowerCase().includes(keyword) ||
+      user.name.toLowerCase().includes(keyword),
+  )
+})
 
 const agentNameById = computed(() =>
   Object.fromEntries(agents.value.map((agent) => [agent.id, agent.name])),
@@ -145,6 +160,48 @@ function askDelete(user: PortalUser) {
   deleteError.value = ''
 }
 
+function askDisable(user: PortalUser) {
+  disableTarget.value = user
+  disableError.value = ''
+}
+
+function closeDisable() {
+  if (!toggling.value) disableTarget.value = null
+}
+
+async function confirmDisable() {
+  if (!disableTarget.value || toggling.value) return
+  toggling.value = true
+  disableError.value = ''
+  try {
+    await api.updateUser(disableTarget.value.username, { disabled: true })
+    disableTarget.value = null
+    await load()
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 401) emit('unauthorized')
+    else disableError.value = cause instanceof Error ? cause.message : '操作失败'
+  } finally {
+    toggling.value = false
+  }
+}
+
+async function toggleDisabled(user: PortalUser) {
+  if (!user.disabled) {
+    askDisable(user)
+    return
+  }
+  if (toggling.value) return
+  toggling.value = true
+  try {
+    await api.updateUser(user.username, { disabled: false })
+    await load()
+  } catch (cause) {
+    handleError(cause)
+  } finally {
+    toggling.value = false
+  }
+}
+
 async function confirmDelete() {
   if (!deleteTarget.value || deleting.value) return
   deleting.value = true
@@ -182,28 +239,36 @@ onMounted(() => {
 <template>
   <div class="admin-view">
     <div class="audit-toolbar">
+      <input v-model="searchQuery" class="user-search" placeholder="搜索用户名 / 姓名">
       <button class="primary" @click="openCreate">新建用户</button>
       <button :disabled="loading" @click="load">{{ loading ? '加载中…' : '刷新' }}</button>
-      <span class="count">共 {{ users.length }} 个用户</span>
+      <span class="count">{{ filteredUsers.length }} / {{ users.length }} 个用户</span>
     </div>
 
     <p v-if="error" class="error-text">{{ error }}</p>
 
     <div class="audit-table-wrap">
-      <div v-if="!users.length" class="empty">暂无用户</div>
+      <div v-if="!filteredUsers.length" class="empty">
+        {{ users.length ? '没有匹配的用户' : '暂无用户' }}
+      </div>
       <table v-else class="audit-table">
         <thead>
           <tr>
             <th>用户名</th>
             <th>姓名</th>
             <th>角色</th>
+            <th>状态</th>
             <th>可用 Agent</th>
             <th>更新时间</th>
             <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="user in users" :key="user.username">
+          <tr
+            v-for="user in filteredUsers"
+            :key="user.username"
+            :class="{ 'row-disabled': user.disabled }"
+          >
             <td>
               {{ user.username }}
               <span v-if="user.username === me.username" class="muted">（我）</span>
@@ -214,10 +279,23 @@ onMounted(() => {
                 {{ user.role === 'admin' ? '管理员' : '普通用户' }}
               </span>
             </td>
+            <td>
+              <span class="status-badge" :class="{ disabled: user.disabled }">
+                {{ user.disabled ? '已禁用' : '正常' }}
+              </span>
+            </td>
             <td class="agent-cell">{{ permissionLabel(user) }}</td>
             <td>{{ formatTime(user.updated_at) }}</td>
             <td class="actions">
               <button @click="openEdit(user)">编辑</button>
+              <button
+                v-if="user.username !== me.username"
+                :class="{ danger: !user.disabled }"
+                :disabled="toggling"
+                @click="toggleDisabled(user)"
+              >
+                {{ user.disabled ? '启用' : '禁用' }}
+              </button>
               <button
                 v-if="user.username !== me.username"
                 class="danger"
@@ -289,6 +367,23 @@ onMounted(() => {
             <button :disabled="saving" @click="closeDialog">取消</button>
             <button class="primary" :disabled="saving" @click="save">
               {{ saving ? '保存中…' : '保存' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="disableTarget" class="modal-overlay" @click.self="closeDisable">
+        <div class="modal-card small">
+          <h3>禁用用户</h3>
+          <p class="confirm-text">
+            禁用后 <strong>{{ disableTarget.name }}（{{ disableTarget.username }}）</strong>
+            将无法登录，已登录的会话也会立即失效。确定禁用？
+          </p>
+          <p v-if="disableError" class="error-text">{{ disableError }}</p>
+          <div class="modal-actions">
+            <button :disabled="toggling" @click="closeDisable">取消</button>
+            <button class="danger" :disabled="toggling" @click="confirmDisable">
+              {{ toggling ? '处理中…' : '确认禁用' }}
             </button>
           </div>
         </div>

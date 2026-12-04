@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS portal_users (
     name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'user',
+    disabled INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -44,6 +45,7 @@ class PortalUser:
     role: str
     created_at: str
     updated_at: str
+    disabled: bool = False
 
 
 class UserStore:
@@ -54,6 +56,15 @@ class UserStore:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(_SCHEMA)
+            # 兼容旧库：补充 disabled 列
+            columns = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(portal_users)")
+            }
+            if "disabled" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE portal_users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0"
+                )
             self._conn.commit()
         self._seed_if_empty(config)
 
@@ -162,6 +173,7 @@ class UserStore:
         name: str | None = None,
         password: str | None = None,
         role: str | None = None,
+        disabled: bool | None = None,
     ) -> PortalUser | None:
         assignments: list[str] = []
         params: list[object] = []
@@ -174,6 +186,9 @@ class UserStore:
         if role is not None:
             assignments.append("role = ?")
             params.append(role)
+        if disabled is not None:
+            assignments.append("disabled = ?")
+            params.append(int(disabled))
         if not assignments:
             return self.get(username)
 
@@ -222,4 +237,5 @@ class UserStore:
             role=row["role"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            disabled=bool(row["disabled"]),
         )

@@ -73,7 +73,7 @@ def current_user(request: Request) -> PortalUser:
     token = request.cookies.get(COOKIE_NAME)
     username = verify_session(token, settings.session_secret) if token else None
     user = user_store.get(username) if username else None
-    if user is None:
+    if user is None or user.disabled:
         raise HTTPException(status_code=401, detail="未登录或登录已过期")
     return user
 
@@ -105,6 +105,8 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
     user = user_store.get(body.username)
     if user is None or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
+    if user.disabled:
+        raise HTTPException(status_code=403, detail="账号已被禁用，请联系管理员")
 
     token = issue_session(user.username, settings.session_secret, settings.session_ttl_seconds)
     response.set_cookie(
@@ -157,6 +159,7 @@ class UpdateUserRequest(BaseModel):
     password: str | None = Field(default=None, min_length=6, max_length=128)
     role: Literal["admin", "user"] | None = None
     agent_ids: list[str] | None = None
+    disabled: bool | None = None
 
 
 def _validate_agent_ids(agent_ids: list[str]) -> list[str]:
@@ -173,6 +176,7 @@ def _user_payload(user: PortalUser) -> dict:
         "name": user.name,
         "role": user.role,
         "agent_ids": user_store.permissions_for(user.username),
+        "disabled": user.disabled,
         "created_at": user.created_at,
         "updated_at": user.updated_at,
     }
@@ -218,6 +222,8 @@ async def admin_update_user(
         and body.role != target.role
     ):
         raise HTTPException(status_code=400, detail="不能修改自己的角色")
+    if username == admin.username and body.disabled:
+        raise HTTPException(status_code=400, detail="不能禁用当前登录账号")
 
     if (
         body.role is not None
@@ -233,6 +239,7 @@ async def admin_update_user(
         name=body.name,
         password=body.password,
         role=body.role,
+        disabled=body.disabled,
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="用户不存在")
