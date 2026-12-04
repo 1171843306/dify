@@ -559,19 +559,32 @@ button.stop {
   margin: 6px 0 4px;
 }
 
-.audit-detail pre {
-  margin: 0;
+.audit-question {
   padding: 10px 12px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 8px;
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 320px;
+}
+
+.audit-answer {
+  padding: 10px 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  max-height: 480px;
   overflow: auto;
+}
+
+.audit-empty {
+  font-size: 13px;
+  color: var(--text-3);
+  padding: 6px 2px;
 }
 
 .error-text {

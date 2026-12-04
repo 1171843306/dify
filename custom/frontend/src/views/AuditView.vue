@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiError } from '../api'
 import type { AuditRow, Me } from '../types'
+import MarkdownBlock from '../components/MarkdownBlock.vue'
 
 const props = defineProps<{ me: Me }>()
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -128,9 +129,12 @@ onMounted(() => load(true))
               <td colspan="8">
                 <div class="audit-detail">
                   <div class="detail-label">完整提问</div>
-                  <pre>{{ row.query }}</pre>
+                  <div class="audit-question">{{ row.query }}</div>
                   <div class="detail-label">完整回答</div>
-                  <pre>{{ row.answer || '（空）' }}</pre>
+                  <div v-if="row.answer" class="audit-answer">
+                    <MarkdownBlock :text="row.answer" />
+                  </div>
+                  <div v-else class="audit-empty">（空）</div>
                 </div>
               </td>
             </tr>

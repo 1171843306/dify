@@ -250,11 +250,18 @@ async def serve_spa(full_path: str) -> FileResponse:
         except ValueError:
             raise HTTPException(status_code=404, detail="not found")
         if candidate.is_file():
-            return FileResponse(candidate)
+            # 带哈希的构建产物可长期缓存；其他静态文件正常缓存
+            if candidate.parent == static_dir / "assets":
+                return FileResponse(
+                    candidate,
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"},
+                )
+            return FileResponse(candidate, headers={"Cache-Control": "no-cache"})
 
     index = static_dir / "index.html"
     if index.is_file():
-        return FileResponse(index)
+        # index.html 不缓存，保证前端重新构建后刷新即生效
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
     raise HTTPException(
         status_code=404,
         detail=f"前端尚未构建：请在 {static_dir.parent} 下执行 pnpm build",
