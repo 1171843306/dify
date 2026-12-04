@@ -10,7 +10,7 @@ defineProps<{ steps: ThoughtStep[] }>()
     <ol>
       <li v-for="step in steps" :key="step.id">
         <div class="step-head">
-          <span v-if="step.observation" class="done-ico">✓</span>
+          <span v-if="step.done || step.observation" class="done-ico">✓</span>
           <span v-else class="spin" />
           <span>步骤 {{ step.position }}</span>
           <span v-if="step.tool" class="tool">{{ step.tool }}</span>

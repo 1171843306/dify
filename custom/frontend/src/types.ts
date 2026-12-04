@@ -17,6 +17,7 @@ export interface ThoughtStep {
   tool: string
   toolInput: string
   observation: string
+  done: boolean
 }
 
 export interface ChatMeta {

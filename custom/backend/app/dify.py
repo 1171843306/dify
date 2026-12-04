@@ -48,6 +48,8 @@ class ChatProxy:
 
         # 以下字段在流式过程中逐步填充，供审计使用
         self.answer_parts: list[str] = []
+        # Agent 型应用通过 agent_message 分片下发，最后可能再补一个完整 message
+        self.agent_parts: list[str] = []
         self.message_id = ""
         self.total_tokens: int | None = None
         self.completed = False
@@ -135,9 +137,16 @@ class ChatProxy:
                 self.answer_parts.append(str(event.get("answer") or ""))
                 self.conversation_id = event.get("conversation_id") or self.conversation_id
                 self.message_id = event.get("message_id") or self.message_id
+            elif etype == "agent_message":
+                chunk = str(event.get("answer") or "")
+                if chunk:
+                    self.agent_parts.append(chunk)
+                self.conversation_id = event.get("conversation_id") or self.conversation_id
+                self.message_id = event.get("message_id") or self.message_id
             elif etype == "message_replace":
                 # 内容审核等场景 Dify 会用完整内容替换
                 self.answer_parts = [str(event.get("answer") or "")]
+                self.agent_parts = []
                 self.conversation_id = event.get("conversation_id") or self.conversation_id
             elif etype == "message_end":
                 self.conversation_id = event.get("conversation_id") or self.conversation_id
@@ -152,4 +161,7 @@ class ChatProxy:
 
     @property
     def answer(self) -> str:
-        return "".join(self.answer_parts)
+        # message 事件是完整答案，优先使用；仅有 agent_message 分片时用分片拼接
+        if self.answer_parts:
+            return "".join(self.answer_parts)
+        return "".join(self.agent_parts)

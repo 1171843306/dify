@@ -91,6 +91,8 @@ async function send() {
   let answer = ''
   let raf = 0
   let failed = false
+  // Agent 型应用先发 agent_message 分片，最后再发一次完整的 message
+  let usedAgentChunks = false
 
   const flush = () => {
     raf = 0
@@ -112,19 +114,25 @@ async function send() {
         tool: '',
         toolInput: '',
         observation: '',
+        done: false,
       })
       reply.steps.push(step)
     }
     if (event.thought) step.thought = String(event.thought)
     if (event.tool) step.tool = String(event.tool)
     if (event.tool_input) step.toolInput = String(event.tool_input)
-    if (event.observation) step.observation = String(event.observation)
+    if (event.observation) {
+      step.observation = String(event.observation)
+      step.done = true
+    }
     void scrollToBottom()
   }
 
   const finalize = () => {
     reply.text = answer
     reply.streaming = false
+    // 一轮结束：未收到 observation 的推理步骤也停止转圈
+    for (const step of reply.steps) step.done = true
     reply.meta ??= {
       seconds: (performance.now() - startedAt) / 1000,
       tokens: null,
@@ -142,13 +150,26 @@ async function send() {
       { query, conversation_id: current.conversationId },
       {
         onThought: applyThought,
-        onMessage(text, event) {
+        onAgentMessage(text) {
+          if (!text) return
           answer += text
+          usedAgentChunks = true
+          scheduleFlush()
+        },
+        onMessage(text, event) {
           if (event.conversation_id) current.conversationId = String(event.conversation_id)
+          if (usedAgentChunks) {
+            // 完整的 message 事件覆盖 agent_message 分片拼接，避免内容重复
+            answer = text
+            usedAgentChunks = false
+          } else {
+            answer += text
+          }
           scheduleFlush()
         },
         onMessageReplace(text) {
           answer = text
+          usedAgentChunks = false
           scheduleFlush()
         },
         onMessageEnd(event) {

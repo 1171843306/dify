@@ -59,6 +59,8 @@ export interface DifyEvent {
 export interface ChatStreamHandlers {
   onThought: (event: DifyEvent) => void
   onMessage: (answer: string, event: DifyEvent) => void
+  /** Agent 型应用的分片流（agent_message），最终会有一次完整 message 事件 */
+  onAgentMessage?: (answer: string, event: DifyEvent) => void
   onMessageReplace?: (answer: string, event: DifyEvent) => void
   onMessageEnd: (event: DifyEvent) => void
   onError: (message: string) => void
@@ -108,6 +110,9 @@ export async function streamChat(
           break
         case 'message':
           handlers.onMessage(String(event.answer ?? ''), event)
+          break
+        case 'agent_message':
+          handlers.onAgentMessage?.(String(event.answer ?? ''), event)
           break
         case 'message_replace':
           handlers.onMessageReplace?.(String(event.answer ?? ''), event)

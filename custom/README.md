@@ -156,5 +156,7 @@ git checkout custom && git merge main
 - alice 只看到 crm-agent，bob 为空（接口 403 + UI 禁用输入）；
 - 正常流式对话：`agent_thought` / `message` / `message_end` 透传，前端思考过程面板、
   Markdown（含表格）渲染、耗时与 token 统计；
+- 兼容 **Agent 型应用**：`agent_message` 分片实时显示，最终 `message` 全量答案自动去重；
+  已在真实 Dify UAT（Agent 应用）验证，含思考步骤收尾与 token 统计；
 - 中途停止：前端显示"已停止"，后端审计 `aborted=true`，上游连接中断；
 - 审计页：admin 看全部、普通用户只看自己、按用户筛选、分页。
