@@ -15,6 +15,18 @@ def sse_event(payload: dict) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def friendly_network_error(exc: Exception) -> str:
+    """把底层网络异常转成用户能看懂的提示。"""
+    text = str(exc).lower()
+    if "getaddrinfo" in text or "name or service not known" in text or "nodename nor servname" in text:
+        return "无法解析 Dify 域名（DNS 失败），请检查网络/VPN 或 hosts 配置"
+    if isinstance(exc, httpx.TimeoutException) or "timed out" in text:
+        return "连接 Dify 超时，请检查网络/VPN 或服务是否正常"
+    if isinstance(exc, httpx.ConnectError):
+        return "无法连接 Dify 服务（网络不可达），请检查网络/VPN 或服务地址"
+    return f"无法连接 Dify：{exc}"
+
+
 class ChatProxy:
     """对单个 Dify 应用的 streaming 调用。
 
@@ -115,7 +127,7 @@ class ChatProxy:
             self.completed = True
         except httpx.HTTPError as exc:
             logger.warning("Dify 连接异常: %s", exc)
-            yield sse_event({"event": "error", "message": f"无法连接 Dify: {exc}"})
+            yield sse_event({"event": "error", "message": friendly_network_error(exc)})
         except Exception as exc:  # 兜底，避免代理线程把异常直接抛给 ASGI
             logger.exception("Dify 代理异常")
             yield sse_event({"event": "error", "message": f"代理异常: {exc}"})

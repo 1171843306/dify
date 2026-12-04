@@ -186,19 +186,25 @@ async function send() {
   }
 
   const finalize = () => {
-    reply.text = answer
     reply.streaming = false
     if (current.conversationId) {
       saveConversationId(props.username, agent.id, current.conversationId)
     }
     // 一轮结束：未收到 observation 的推理步骤也停止转圈
     for (const step of reply.steps) step.done = true
+    if (!answer && failed) {
+      // 请求失败且没有任何内容：移除空回复气泡，只保留错误提示
+      const index = current.messages.findIndex((item) => item.key === reply.key)
+      if (index >= 0) current.messages.splice(index, 1)
+      return
+    }
+    reply.text = answer
     reply.meta ??= {
       seconds: (performance.now() - startedAt) / 1000,
       tokens: null,
       stopped: false,
     }
-    if (!answer && !failed) reply.text = '（空回复）'
+    if (!answer) reply.text = '（空回复）'
     void scrollToBottom()
   }
 
@@ -244,7 +250,7 @@ async function send() {
         },
         onError(message) {
           failed = true
-          pushSys(`Dify 错误: ${message}`)
+          pushSys(message)
         },
       },
       abortCtrl.signal,
