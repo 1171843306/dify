@@ -4,6 +4,7 @@ import { api, ApiError } from './api'
 import { chatStore, ensureThread } from './stores/chat'
 import type { Agent, Me } from './types'
 import AuditView from './views/AuditView.vue'
+import AdminUsersView from './views/AdminUsersView.vue'
 import ChatView from './views/ChatView.vue'
 import LoginView from './views/LoginView.vue'
 
@@ -11,7 +12,7 @@ const booting = ref(true)
 const me = ref<Me | null>(null)
 const agents = ref<Agent[]>([])
 const currentAgentId = ref('')
-const view = ref<'chat' | 'audit'>('chat')
+const view = ref<'chat' | 'audit' | 'users'>('chat')
 const loadError = ref('')
 
 const currentAgent = computed(
@@ -96,6 +97,13 @@ onMounted(restore)
         >
           审计日志
         </button>
+        <button
+          v-if="me.role === 'admin'"
+          :class="{ on: view === 'users' }"
+          @click="view = 'users'"
+        >
+          用户管理
+        </button>
       </nav>
       <span class="spacer" />
       <span class="who">{{ me.name }}（{{ me.role === 'admin' ? '管理员' : me.username }}）</span>
@@ -125,7 +133,8 @@ onMounted(restore)
           :username="me.username"
           @unauthorized="resetToLogin"
         />
-        <AuditView v-else :me="me" @unauthorized="resetToLogin" />
+        <AuditView v-else-if="view === 'audit'" :me="me" @unauthorized="resetToLogin" />
+        <AdminUsersView v-else :me="me" @unauthorized="resetToLogin" />
       </section>
     </main>
   </template>

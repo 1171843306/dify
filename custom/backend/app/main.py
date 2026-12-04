@@ -5,9 +5,10 @@
 接口：
 - POST /api/login /logout
 - GET  /api/me
-- GET  /api/agents                      按 permissions 过滤
+- GET  /api/agents                      按用户权限过滤
 - POST /api/agents/{id}/chat            鉴权 -> 代理 streaming -> SSE 透传 -> 审计落库
-- GET  /api/audit                       admin 看全部，普通用户看自己
+- GET  /api/audit/conversations         会话维度审计（admin）
+- GET/POST/PUT/DELETE /api/admin/users  用户管理与权限分配（admin）
 - GET  /api/health
 生产构建的前端（custom/frontend/dist）由本服务直接托管。
 """
@@ -19,6 +20,7 @@ import logging
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -28,9 +30,10 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .audit import AuditEntry, AuditStore
-from .config import UserConfig, settings
+from .config import AgentConfig, settings
 from .dify import ChatProxy, sse_event
 from .security import LoginRateLimiter, issue_session, verify_password, verify_session
+from .users import PortalUser, UserStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("portal")
@@ -40,6 +43,7 @@ COOKIE_NAME = "portal_session"
 app = FastAPI(title="Dify Custom Portal", version="0.1.0")
 
 audit_store = AuditStore(settings.audit_db_path)
+user_store = UserStore(settings.portal_db_path, settings.config)
 login_limiter = LoginRateLimiter()
 
 if settings.cors_origins:
@@ -65,19 +69,26 @@ async def validation_exception_handler(_: Request, exc: RequestValidationError) 
 # ---------------- 鉴权 ----------------
 
 
-def current_user(request: Request) -> UserConfig:
+def current_user(request: Request) -> PortalUser:
     token = request.cookies.get(COOKIE_NAME)
     username = verify_session(token, settings.session_secret) if token else None
-    user = settings.config.user_map.get(username) if username else None
+    user = user_store.get(username) if username else None
     if user is None:
         raise HTTPException(status_code=401, detail="未登录或登录已过期")
     return user
 
 
-def require_admin(user: UserConfig = Depends(current_user)) -> UserConfig:
+def require_admin(user: PortalUser = Depends(current_user)) -> PortalUser:
     if user.role != "admin":
         raise HTTPException(status_code=403, detail="需要管理员权限")
     return user
+
+
+def allowed_agents(user: PortalUser) -> list[AgentConfig]:
+    if user.role == "admin":
+        return list(settings.config.agents)
+    permitted = set(user_store.permissions_for(user.username))
+    return [agent for agent in settings.config.agents if agent.id in permitted]
 
 
 class LoginRequest(BaseModel):
@@ -91,8 +102,8 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
     if not login_limiter.allow(client_ip):
         raise HTTPException(status_code=429, detail="登录尝试过于频繁，请稍后再试")
 
-    user = settings.config.user_map.get(body.username)
-    if user is None or not verify_password(body.password, user.password):
+    user = user_store.get(body.username)
+    if user is None or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
 
     token = issue_session(user.username, settings.session_secret, settings.session_ttl_seconds)
@@ -115,19 +126,138 @@ async def logout(response: Response) -> dict:
 
 
 @app.get("/api/me")
-async def me(user: UserConfig = Depends(current_user)) -> dict:
+async def me(user: PortalUser = Depends(current_user)) -> dict:
     return {"username": user.username, "name": user.name, "role": user.role}
 
 
 @app.get("/api/agents")
-async def list_agents(user: UserConfig = Depends(current_user)) -> dict:
-    agents = settings.config.allowed_agents(user.username)
+async def list_agents(user: PortalUser = Depends(current_user)) -> dict:
+    agents = allowed_agents(user)
     return {
         "agents": [
             {"id": agent.id, "name": agent.name, "description": agent.description}
             for agent in agents
         ]
     }
+
+
+# ---------------- 用户管理（管理员） ----------------
+
+
+class CreateUserRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+    name: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=6, max_length=128)
+    role: Literal["admin", "user"] = "user"
+    agent_ids: list[str] = Field(default_factory=list)
+
+
+class UpdateUserRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    password: str | None = Field(default=None, min_length=6, max_length=128)
+    role: Literal["admin", "user"] | None = None
+    agent_ids: list[str] | None = None
+
+
+def _validate_agent_ids(agent_ids: list[str]) -> list[str]:
+    valid = {agent.id for agent in settings.config.agents}
+    unknown = [agent_id for agent_id in agent_ids if agent_id not in valid]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"未知的 Agent：{', '.join(unknown)}")
+    return list(dict.fromkeys(agent_ids))
+
+
+def _user_payload(user: PortalUser) -> dict:
+    return {
+        "username": user.username,
+        "name": user.name,
+        "role": user.role,
+        "agent_ids": user_store.permissions_for(user.username),
+        "created_at": user.created_at,
+        "updated_at": user.updated_at,
+    }
+
+
+@app.get("/api/admin/users")
+async def admin_list_users(_: PortalUser = Depends(require_admin)) -> dict:
+    return {"users": [_user_payload(user) for user in user_store.list_users()]}
+
+
+@app.post("/api/admin/users")
+async def admin_create_user(
+    body: CreateUserRequest,
+    _: PortalUser = Depends(require_admin),
+) -> dict:
+    if user_store.get(body.username) is not None:
+        raise HTTPException(status_code=400, detail="用户名已存在")
+    agent_ids = _validate_agent_ids(body.agent_ids)
+    user = user_store.create(
+        username=body.username,
+        name=body.name,
+        password=body.password,
+        role=body.role,
+    )
+    # 管理员默认拥有全部 Agent 权限，不单独存权限
+    user_store.set_permissions(user.username, [] if user.role == "admin" else agent_ids)
+    return _user_payload(user)
+
+
+@app.put("/api/admin/users/{username}")
+async def admin_update_user(
+    username: str,
+    body: UpdateUserRequest,
+    admin: PortalUser = Depends(require_admin),
+) -> dict:
+    target = user_store.get(username)
+    if target is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+
+    if (
+        username == admin.username
+        and body.role is not None
+        and body.role != target.role
+    ):
+        raise HTTPException(status_code=400, detail="不能修改自己的角色")
+
+    if (
+        body.role is not None
+        and body.role != target.role
+        and target.role == "admin"
+        and user_store.count_admins() <= 1
+    ):
+        raise HTTPException(status_code=400, detail="至少保留一个管理员")
+
+    agent_ids = _validate_agent_ids(body.agent_ids) if body.agent_ids is not None else None
+    updated = user_store.update(
+        username,
+        name=body.name,
+        password=body.password,
+        role=body.role,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+
+    if updated.role == "admin":
+        user_store.set_permissions(username, [])
+    elif agent_ids is not None:
+        user_store.set_permissions(username, agent_ids)
+    return _user_payload(updated)
+
+
+@app.delete("/api/admin/users/{username}")
+async def admin_delete_user(
+    username: str,
+    admin: PortalUser = Depends(require_admin),
+) -> dict:
+    if username == admin.username:
+        raise HTTPException(status_code=400, detail="不能删除当前登录账号")
+    target = user_store.get(username)
+    if target is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    if target.role == "admin" and user_store.count_admins() <= 1:
+        raise HTTPException(status_code=400, detail="至少保留一个管理员")
+    user_store.delete(username)
+    return {"ok": True}
 
 
 # ---------------- 对话代理 ----------------
@@ -142,10 +272,10 @@ class ChatRequest(BaseModel):
 async def chat(
     agent_id: str,
     body: ChatRequest,
-    user: UserConfig = Depends(current_user),
+    user: PortalUser = Depends(current_user),
 ) -> StreamingResponse:
     agent = next(
-        (a for a in settings.config.allowed_agents(user.username) if a.id == agent_id),
+        (a for a in allowed_agents(user) if a.id == agent_id),
         None,
     )
     if agent is None:
@@ -215,11 +345,11 @@ async def chat_history(
     agent_id: str,
     conversation_id: str = "",
     limit: int = 200,
-    user: UserConfig = Depends(current_user),
+    user: PortalUser = Depends(current_user),
 ) -> dict:
     """返回当前用户在该 Agent、该会话下的历史问答（刷新页面后恢复对话）。"""
     agent = next(
-        (a for a in settings.config.allowed_agents(user.username) if a.id == agent_id),
+        (a for a in allowed_agents(user) if a.id == agent_id),
         None,
     )
     if agent is None:
@@ -250,7 +380,7 @@ async def list_audit_conversations(
     limit: int = 50,
     offset: int = 0,
     username: str | None = None,
-    user: UserConfig = Depends(current_user),
+    user: PortalUser = Depends(current_user),
 ) -> dict:
     """审计列表：按会话聚合，一个会话一行。"""
     limit = max(1, min(limit, 200))
@@ -265,7 +395,7 @@ async def list_audit_conversations(
 @app.get("/api/audit/conversations/{group_key}")
 async def audit_conversation_detail(
     group_key: str,
-    user: UserConfig = Depends(current_user),
+    user: PortalUser = Depends(current_user),
 ) -> dict:
     """会话详情：按时间正序返回该会话内所有问答。"""
     turns = audit_store.conversation_turns(group_key, limit=500)
@@ -297,7 +427,7 @@ async def list_audit(
     limit: int = 50,
     offset: int = 0,
     username: str | None = None,
-    user: UserConfig = Depends(current_user),
+    user: PortalUser = Depends(current_user),
 ) -> dict:
     limit = max(1, min(limit, 200))
     offset = max(0, offset)

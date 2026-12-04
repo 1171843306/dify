@@ -35,6 +35,15 @@ export interface ChatMessage {
   streaming: boolean
 }
 
+export interface PortalUser {
+  username: string
+  name: string
+  role: 'admin' | 'user'
+  agent_ids: string[]
+  created_at: string
+  updated_at: string
+}
+
 export interface HistoryTurn {
   ts: string
   query: string

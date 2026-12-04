@@ -4,6 +4,7 @@ import type {
   ConversationSummary,
   HistoryTurn,
   Me,
+  PortalUser,
 } from './types'
 
 export class ApiError extends Error {
@@ -54,6 +55,35 @@ export const api = {
     request<ConversationDetail>(
       `/api/audit/conversations/${encodeURIComponent(groupKey)}`,
     ),
+  adminUsers: () => request<{ users: PortalUser[] }>('/api/admin/users'),
+  createUser: (payload: {
+    username: string
+    name: string
+    password: string
+    role: 'admin' | 'user'
+    agent_ids: string[]
+  }) =>
+    request<PortalUser>('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateUser: (
+    username: string,
+    payload: {
+      name?: string
+      password?: string
+      role?: 'admin' | 'user'
+      agent_ids?: string[]
+    },
+  ) =>
+    request<PortalUser>(`/api/admin/users/${encodeURIComponent(username)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteUser: (username: string) =>
+    request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(username)}`, {
+      method: 'DELETE',
+    }),
 }
 
 export interface DifyEvent {

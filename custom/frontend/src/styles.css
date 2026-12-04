@@ -709,6 +709,173 @@ button.stop {
   min-height: 18px;
 }
 
+/* ---------- 用户管理 ---------- */
+.admin-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  gap: 10px;
+}
+
+.audit-table td.actions {
+  white-space: nowrap;
+}
+
+.audit-table td.actions button {
+  padding: 4px 10px;
+  margin-right: 6px;
+  font-size: 12.5px;
+}
+
+.audit-table td.agent-cell {
+  max-width: 320px;
+  word-break: break-word;
+}
+
+button.danger {
+  color: var(--danger);
+  border-color: #f0b7b3;
+}
+
+button.danger:hover {
+  background: #fff3f3;
+}
+
+.muted {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.role-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.role-badge.admin {
+  background: #e8f0fe;
+  color: var(--brand);
+}
+
+.role-badge.user {
+  background: #f2f3f5;
+  color: var(--text-2);
+}
+
+/* ---------- 弹窗 ---------- */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.32);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.modal-card {
+  width: 440px;
+  max-width: 100%;
+  max-height: 90vh;
+  overflow: auto;
+  background: var(--card);
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
+}
+
+.modal-card.small {
+  width: 400px;
+}
+
+.modal-card h3 {
+  margin: 0 0 14px;
+  font-size: 16px;
+}
+
+.form-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.form-row label {
+  flex: 0 0 70px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.form-row input,
+.form-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.form-row input:disabled {
+  background: #f2f3f5;
+  color: var(--text-3);
+}
+
+.form-block {
+  margin: 6px 0 12px;
+}
+
+.field-label {
+  font-size: 13px;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.agent-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f7f8fa;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.check-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.check-item input {
+  margin: 0;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.confirm-text {
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--text);
+}
+
 @media (max-width: 800px) {
   .agent-list {
     flex-basis: 170px;

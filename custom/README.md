@@ -12,12 +12,14 @@
 浏览器 ──cookie 会话──> custom/backend (FastAPI)
                         ├─ POST /api/login /logout
                         ├─ GET  /api/me
-                        ├─ GET  /api/agents             按 permissions 过滤
+                        ├─ GET  /api/agents             按用户权限过滤
                         ├─ POST /api/agents/:id/chat    鉴权 → 代理 → SSE 透传 → 审计落库
                         ├─ GET  /api/agents/:id/history 按会话恢复历史问答
                         ├─ GET  /api/audit/conversations 会话维度审计列表（admin 看全部）
                         ├─ GET  /api/audit/conversations/:key 会话详情（全部问答）
-                        └─ data/audit.db                SQLite 审计
+                        ├─ GET/POST/PUT/DELETE /api/admin/users  用户与权限管理（admin）
+                        ├─ data/audit.db                SQLite 审计
+                        └─ data/portal.db               SQLite 用户与权限
                                │ Bearer <app-key>，仅服务端持有
                                ▼
                         Dify /v1/chat-messages (streaming)
@@ -44,6 +46,7 @@ custom/
 │   ├── app/
 │   │   ├── main.py       # FastAPI 路由、鉴权依赖、SSE 端点、静态托管
 │   │   ├── config.py     # config.json + 环境变量
+│   │   ├── users.py      # 用户/权限 SQLite 存储（首次从 config 导入）
 │   │   ├── dify.py       # Dify streaming 代理（SSE 透传 + 采集审计信息）
 │   │   ├── audit.py      # SQLite 审计存储
 │   │   ├── security.py   # pbkdf2 密码哈希、HMAC 签名会话、登录限流
@@ -53,7 +56,7 @@ custom/
 └── frontend/
     ├── src/
     │   ├── App.vue       # 登录态、布局、标签页
-    │   ├── views/        # LoginView / ChatView / AuditView
+    │   ├── views/        # LoginView / ChatView / AuditView / AdminUsersView
     │   ├── components/   # MarkdownBlock / ThoughtPanel
     │   ├── stores/chat.ts# 按 Agent 维度保存会话与消息
     │   └── api.ts        # REST + SSE 客户端
@@ -108,10 +111,12 @@ pnpm build                         # 产物在 custom/frontend/dist
 }
 ```
 
+- `users` / `permissions` **仅用于首次初始化**：首次启动会把它们导入
+  `data/portal.db`，之后用户和权限以数据库为准（通过"用户管理"页面维护，改 config 不再生效）；
 - `permissions` 的值是 agent id 列表，`"*"` 表示全部；
 - `users[].password` 用哈希（`python -m app.cli hash-password` 生成），也支持 `plain:明文`
-  **仅限本地演示**；
-- 加 Agent 只需在 `agents` 里加一行并分配权限，重启生效。
+  **仅限本地演示**（导入数据库时会转成哈希）；
+- 加 Agent 只需在 `agents` 里加一行，重启生效（新 Agent 的分配在"用户管理"里勾选）。
 
 环境变量覆盖（适合容器/多环境部署）：
 
@@ -122,6 +127,7 @@ pnpm build                         # 产物在 custom/frontend/dist
 | `CUSTOM_SESSION_SECRET` | 会话签名密钥；不设则生成 `backend/.session_secret` |
 | `CUSTOM_SESSION_TTL` | 会话有效期（秒），默认 43200（12 小时） |
 | `CUSTOM_AUDIT_DB` | 审计 SQLite 路径 |
+| `CUSTOM_PORTAL_DB` | 用户/权限 SQLite 路径（默认 `backend/data/portal.db`） |
 | `CUSTOM_STATIC_DIR` | 前端 dist 目录 |
 | `CUSTOM_HOST` / `CUSTOM_PORT` | 监听地址/端口 |
 | `CUSTOM_COOKIE_SECURE` | HTTPS 部署时设为 `1` |
@@ -134,6 +140,20 @@ pnpm build                         # 产物在 custom/frontend/dist
 | admin | admin123 | 全部 Agent + 审计 |
 | alice | alice123 | 仅 crm-agent，审计只看自己 |
 | bob | bob123 | 无 Agent（验证越权拦截） |
+
+## 用户管理（管理员）
+
+管理员登录后顶部会出现"用户管理"标签页：
+
+- **新建用户**：用户名（字母/数字/._-，2–32 位）、姓名、密码（至少 6 位）、角色；
+- **分配权限**：普通用户勾选可用 Agent；管理员默认拥有全部 Agent；
+- **编辑**：改姓名、重置密码（留空不修改）、调整角色与 Agent 权限；
+- **删除**：同时清除其 Agent 权限，审计记录保留。
+
+保护规则（后端强制）：不能删除当前登录账号、不能修改自己的角色、至少保留一个管理员、
+用户名不能重复、Agent id 必须存在于 config.json 的 `agents` 中。
+
+接口（仅 admin）：`GET/POST /api/admin/users`、`PUT/DELETE /api/admin/users/{username}`。
 
 ## 安全说明
 
@@ -168,4 +188,7 @@ git checkout custom && git merge main
 - 审计页：**按会话聚合**（一个对话一行，显示轮数/累计 tokens/最近提问），点击行在**右侧抽屉**
   查看该会话全部问答（按轮次顺序、Markdown 渲染、含每轮耗时/tokens/停止标记）；
   admin 看全部、普通用户只看自己、按用户筛选、分页；无会话 ID 的记录（如连接失败）单独成行；
-- 刷新恢复：对话按原顺序恢复（含耗时/tokens/停止标记），点"新会话"后刷新为空。
+- 刷新恢复：对话按原顺序恢复（含耗时/tokens/停止标记），点"新会话"后刷新为空；
+- 用户管理：页面新建/编辑/删除用户，角色与 Agent 权限即时生效；新用户只看到被分配的 Agent，
+  删除用户后其会话立即失效（401），未授权访问管理接口返回 403；
+- 保护规则：重复用户名、短密码、未知 Agent、删除自己、修改自己角色均被拒绝。

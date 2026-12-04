@@ -60,21 +60,10 @@ class AgentConfig(BaseModel):
 
 class Config(BaseModel):
     dify: DifyConfig = Field(default_factory=DifyConfig)
-    users: list[UserConfig]
+    # users / permissions 仅用于首次初始化（导入 SQLite 后以数据库为准）
+    users: list[UserConfig] = Field(default_factory=list)
     agents: list[AgentConfig]
     permissions: dict[str, str | list[str]] = Field(default_factory=dict)
-
-    @property
-    def user_map(self) -> dict[str, UserConfig]:
-        return {user.username: user for user in self.users}
-
-    def allowed_agents(self, username: str) -> list[AgentConfig]:
-        permission = self.permissions.get(username, [])
-        if permission == "*":
-            return list(self.agents)
-        if not isinstance(permission, list):
-            return []
-        return [agent for agent in self.agents if agent.id in permission]
 
 
 class Settings:
@@ -102,6 +91,9 @@ class Settings:
 
         audit_db = Path(os.getenv("CUSTOM_AUDIT_DB") or (BACKEND_DIR / "data" / "audit.db"))
         self.audit_db_path = audit_db
+
+        portal_db = Path(os.getenv("CUSTOM_PORTAL_DB") or (BACKEND_DIR / "data" / "portal.db"))
+        self.portal_db_path = portal_db
 
         static_dir = Path(os.getenv("CUSTOM_STATIC_DIR") or (BACKEND_DIR.parent / "frontend" / "dist"))
         self.static_dir = static_dir
