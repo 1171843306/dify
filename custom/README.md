@@ -48,10 +48,12 @@ custom/
 │   │   ├── main.py       # FastAPI 路由、鉴权依赖、SSE 端点、静态托管
 │   │   ├── config.py     # config.json + 环境变量
 │   │   ├── users.py      # 用户/权限 SQLite 存储（首次从 config 导入）
+│   │   ├── file_archive.py # AI 生成文件的本地留档索引
 │   │   ├── dify.py       # Dify streaming 代理（SSE 透传 + 采集审计信息）
 │   │   ├── audit.py      # SQLite 审计存储
 │   │   ├── security.py   # pbkdf2 密码哈希、HMAC 签名会话、登录限流
 │   │   └── cli.py        # python -m app.cli hash-password
+│   ├── run.cmd / run.sh  # 用 .venv 启动后端
 │   ├── config.example.json
 │   └── requirements.txt
 └── frontend/
@@ -68,16 +70,43 @@ custom/
 
 ### 1. 后端
 
+**Windows（PowerShell）**
+
+```powershell
+cd custom\backend
+
+# 首次部署才需要
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+Copy-Item config.example.json config.json    # 已有 config.json 则跳过
+
+# 启动（二选一）
+.\run.cmd
+# 或直接指定 venv 的 python
+.venv\Scripts\python -m app
+```
+
+**Linux / macOS**
+
 ```bash
 cd custom/backend
-python -m venv .venv
-# Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
 
-cp config.example.json config.json
-# 编辑 config.json：填入 Dify 地址、Agent 的 API Key、用户与权限
-python -m app                      # 默认 http://127.0.0.1:8787
+# 首次部署才需要
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp config.example.json config.json           # 已有 config.json 则跳过
+
+# 启动（二选一）
+./run.sh
+# 或直接指定 venv 的 python
+.venv/bin/python -m app
 ```
+
+> **常见错误**：
+> - `ModuleNotFoundError: No module named 'uvicorn'` → 用了系统 `python`，依赖在 `.venv` 里，
+>   请用上面的 `.venv\Scripts\python -m app`（或 `.\run.cmd`），不要直接 `python -m app`；
+> - `[Errno 10048] 地址已被占用` → 8787 已有进程在跑：
+>   `netstat -ano | findstr :8787` 找到 PID，再 `taskkill /F /PID <PID>`。
 
 ### 2. 前端
 
