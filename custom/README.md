@@ -103,8 +103,9 @@ cp config.example.json config.json           # 已有 config.json 则跳过
 ```
 
 > **常见错误**：
-> - `ModuleNotFoundError: No module named 'uvicorn'` → 用了系统 `python`，依赖在 `.venv` 里，
->   请用上面的 `.venv\Scripts\python -m app`（或 `.\run.cmd`），不要直接 `python -m app`；
+> - `ModuleNotFoundError: No module named 'uvicorn'` → 用了系统 `python`，依赖在 `.venv` 里。
+>   现在 `python -m app` 会自动检测并切换到 `.venv`（若存在），所以直接运行也能启动；
+>   仍推荐显式使用 `.venv\Scripts\python -m app` 或 `.\run.cmd`；
 > - `[Errno 10048] 地址已被占用` → 8787 已有进程在跑：
 >   `netstat -ano | findstr :8787` 找到 PID，再 `taskkill /F /PID <PID>`。
 
